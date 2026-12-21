@@ -32,10 +32,13 @@ class BuilderController
             Response::redirect('/login');
             return;
         }
-        if (!$this->canEdit((int) $form['user_id'])) {
+        if (!$this->canEdit((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
+
+        $liveFields = $form['fields'];
+        $responsesCount = Form::submissionCount((int) $form['id']);
 
         // Modelo Elementor: si hay un BORRADOR (trabajo en progreso no
         // commiteado), el constructor se abre mostrando ÉL y no la estructura
@@ -55,11 +58,13 @@ class BuilderController
         }
 
         View::render('builder/index', [
-            'form' => $form,
-            'fields' => $form['fields'],
-            'user' => $user,
-            'csrf' => Csrf::token(),
-            'hasDraft' => $hasDraft,
+            'form'           => $form,
+            'fields'         => $form['fields'],
+            'liveFields'     => $liveFields,
+            'responsesCount' => $responsesCount,
+            'user'           => $user,
+            'csrf'           => Csrf::token(),
+            'hasDraft'       => $hasDraft,
         ]);
     }
 
@@ -82,7 +87,7 @@ class BuilderController
             Response::redirect('/login');
             return;
         }
-        if (!$this->canEdit((int) $form['user_id'])) {
+        if (!$this->canEdit((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -118,7 +123,7 @@ class BuilderController
             Response::redirect('/login');
             return;
         }
-        if (!$this->canEdit((int) $form['user_id'])) {
+        if (!$this->canEdit((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -169,6 +174,25 @@ class BuilderController
 
         try {
             $existing = Field::byForm((int) $form['id']);
+            $responsesCount = Form::submissionCount((int) $form['id']);
+            $diff = \App\Services\SchemaDiffService::analyze($existing, $items);
+            $confirmBreaking = !empty($body['confirm_breaking_changes']);
+
+            // Control de integridad: si el formulario ya tiene respuestas y el
+            // guardado incluye cambios destructivos sin confirmación explícita,
+            // se rechaza con 409 Conflict devolviendo el detalle detectado.
+            if ($responsesCount > 0 && $diff['has_breaking'] && !$confirmBreaking) {
+                $db->rollBack();
+                Response::json([
+                    'ok'               => false,
+                    'code'             => 'breaking_changes',
+                    'error'            => 'Se detectaron cambios destructivos en un formulario con respuestas registradas. Confirma para guardar.',
+                    'responses_count'  => $responsesCount,
+                    'breaking_changes' => $diff['breaking'],
+                ], 409);
+                return;
+            }
+
             $existingIds = array_map(static fn($f) => (int) $f['id'], $existing);
             $keptIds = [];
 
@@ -469,6 +493,33 @@ class BuilderController
                 );
             }
 
+            $metaChanged = isset($body['title'], $body['description'])
+                && (trim((string) $body['title']) !== (string) $form['title']
+                    || trim((string) $body['description']) !== (string) ($form['description'] ?? ''));
+
+            $schemaVersion = (int) ($form['schema_version'] ?? 1);
+            $shouldLogChange = ($form['status'] === 'published' || $responsesCount > 0)
+                && ($diff['has_changes'] || $metaChanged);
+
+            if ($shouldLogChange) {
+                $schemaVersion = Form::bumpSchemaVersion((int) $form['id']);
+                $summary = $diff['has_changes'] ? $diff['summary'] : 'Metadatos actualizados';
+                if ($diff['has_breaking'] && $responsesCount > 0) {
+                    $summary .= ' (cambios destructivos confirmados)';
+                }
+                \App\Models\FormChangeLog::record(
+                    (int) $form['id'],
+                    Auth::id(),
+                    $schemaVersion,
+                    $summary,
+                    $responsesCount > 0
+                );
+                \App\Core\SecurityLog::record(
+                    'form.schema_change',
+                    'formulario #' . $id . ' v' . $schemaVersion . ': ' . $summary
+                );
+            }
+
             $db->commit();
 
             // Modelo Elementor: el commit deja de ser un borrador. Se limpia
@@ -489,7 +540,12 @@ class BuilderController
                 }
             }
 
-            Response::json(['ok' => true, 'message' => 'Estructura guardada']);
+            Response::json([
+                'ok'             => true,
+                'message'        => 'Estructura guardada',
+                'schema_version' => $schemaVersion,
+                'live_fields'    => Field::byForm((int) $form['id']),
+            ]);
             return;
         } catch (\Throwable $e) {
             $db->rollBack();
@@ -591,8 +647,8 @@ class BuilderController
         };
     }
 
-    private function canEdit(int $ownerId): bool
+    private function canEdit(int $ownerId, ?int $formId = null): bool
     {
-        return Access::canEdit($ownerId);
+        return Access::canEdit($ownerId, $formId);
     }
 }

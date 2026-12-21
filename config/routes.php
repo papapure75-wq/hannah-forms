@@ -56,7 +56,14 @@ $router->get('/dashboard', [DashboardController::class, 'index'], ['auth']);
 
 // Form CRUD
 $router->post('/forms', [FormController::class, 'create'], ['auth', 'csrf']);
+$router->post('/folders', [FormController::class, 'createFolder'], ['auth', 'csrf']);
+$router->post('/folders/{id}/update', [FormController::class, 'updateFolder'], ['auth', 'csrf']);
+$router->post('/folders/{id}/delete', [FormController::class, 'deleteFolder'], ['auth', 'csrf']);
 $router->get('/forms/{id}', [FormController::class, 'show'], ['auth']);
+$router->post('/forms/{id}/organize', [FormController::class, 'organize'], ['auth', 'csrf']);
+$router->post('/forms/{id}/shares', [FormController::class, 'addShare'], ['auth', 'csrf']);
+$router->post('/forms/{id}/shares/update', [FormController::class, 'updateShare'], ['auth', 'csrf']);
+$router->post('/forms/{id}/shares/revoke', [FormController::class, 'revokeShare'], ['auth', 'csrf']);
 // Pantalla propia del acceso y del listado de participantes. Antes vivía en la
 // ficha; se movió para aligerarla, y su botón («Participantes») está en la
 // cabecera de `/forms/{id}`.
@@ -67,6 +74,9 @@ $router->post('/forms/{id}/update', [FormController::class, 'update'], ['auth', 
 // FormSettings::merge(): cada puerta toca solo los bloques que trae.
 $router->post('/forms/{id}/settings', [FormController::class, 'updateSettings'], ['auth', 'csrf']);
 $router->post('/forms/{id}/delete', [FormController::class, 'delete'], ['auth', 'csrf']);
+$router->post('/forms/{id}/restore', [FormController::class, 'restore'], ['auth', 'csrf']);
+$router->post('/forms/{id}/purge', [FormController::class, 'purge'], ['auth', 'csrf']);
+$router->post('/forms/trash/empty', [FormController::class, 'emptyTrash'], ['auth', 'csrf']);
 $router->post('/forms/{id}/publish', [FormController::class, 'publish'], ['auth', 'csrf']);
 $router->post('/forms/{id}/close', [FormController::class, 'close'], ['auth', 'csrf']);
 
@@ -127,6 +137,8 @@ $router->post('/forms/{id}/participants/invitations', [ParticipantController::cl
 $router->post('/forms/{id}/participants/reminders', [ParticipantController::class, 'remind'], ['auth', 'csrf']);
 // P7
 $router->post('/forms/{id}/duplicate', [FormController::class, 'duplicate'], ['auth', 'csrf']);
+$router->post('/forms/{id}/save-template', [FormController::class, 'saveAsTemplate'], ['auth', 'csrf']);
+$router->post('/templates/{id}/delete', [FormController::class, 'deleteTemplate'], ['auth', 'csrf']);
 $router->get('/forms/{id}/qr.svg', [FormController::class, 'qrSvg'], ['auth']);
 // P9 — Vista imprimible y export de la estructura (formato plantilla)
 $router->get('/forms/{id}/print', [FormController::class, 'printForm'], ['auth']);

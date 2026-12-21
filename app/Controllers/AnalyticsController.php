@@ -28,7 +28,7 @@ class AnalyticsController
             Response::notFound();
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!$this->canAccess((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -204,7 +204,7 @@ class AnalyticsController
             Response::json(['ok' => false, 'error' => 'Formulario no encontrado.'], 404);
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!$this->canAccess((int) $form['user_id'], (int) $form['id'])) {
             Response::json(['ok' => false, 'error' => 'Sin permiso.'], 403);
             return;
         }
@@ -272,7 +272,7 @@ class AnalyticsController
             Response::notFound();
             return;
         }
-        if (!$this->canExport((int) $form['user_id'])) {
+        if (!$this->canExport((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -412,14 +412,14 @@ class AnalyticsController
         return $value;
     }
 
-    private function canAccess(int $ownerId): bool
+    private function canAccess(int $ownerId, ?int $formId = null): bool
     {
-        return Access::canReadOwn($ownerId, 'analytics.view_own');
+        return Access::canReadOwn($ownerId, 'analytics.view_own', $formId);
     }
 
-    private function canExport(int $ownerId): bool
+    private function canExport(int $ownerId, ?int $formId = null): bool
     {
-        return Access::canExport($ownerId);
+        return Access::canExport($ownerId, $formId);
     }
 
     /**

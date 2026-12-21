@@ -31,6 +31,19 @@ class Request
         return self::method() === 'POST';
     }
 
+    /**
+     * Detecta si el cliente espera una respuesta JSON (fetch/AJAX):
+     * cabecera `X-Requested-With: XMLHttpRequest` o `Accept` con `application/json`.
+     */
+    public static function wantsJson(): bool
+    {
+        if (strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest') {
+            return true;
+        }
+        $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
+        return str_contains($accept, 'application/json');
+    }
+
     public static function get(string $key, $default = null)
     {
         return $_GET[$key] ?? $default;

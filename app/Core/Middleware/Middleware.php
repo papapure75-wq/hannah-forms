@@ -64,6 +64,15 @@ abstract class Middleware
             },
             'csrf'   => static function (): void {
                 if (!\App\Core\Csrf::verifyRequest()) {
+                    if (\App\Core\Request::wantsJson()) {
+                        Response::json([
+                            'ok'         => false,
+                            'message'    => 'Token CSRF inválido. La sesión ha expirado.',
+                            'error'      => 'Token CSRF inválido. La sesión ha expirado.',
+                            'csrf_token' => \App\Core\Csrf::token(),
+                        ], 419);
+                        return;
+                    }
                     Response::abort(419, 'Token CSRF inválido. La sesión ha expirado.');
                 }
             },

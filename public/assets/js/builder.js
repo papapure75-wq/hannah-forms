@@ -14,6 +14,16 @@
     const FORM_ID = Number(appEl.dataset.formId);
     const CSRF = appEl.dataset.csrf;
     const FORM_STATUS = appEl.dataset.status || 'draft';
+    const RESPONSES_COUNT = Number(appEl.dataset.responsesCount || 0);
+    let liveFields = [];
+    try {
+        const parsedLive = JSON.parse(appEl.dataset.liveFields || '[]') || [];
+        if (Array.isArray(parsedLive)) {
+            liveFields = parsedLive;
+        }
+    } catch (err) {
+        liveFields = [];
+    }
 
     // Settings del formulario (configuración de formulario, P1).
     let FORM_SETTINGS = {};
@@ -1408,6 +1418,7 @@
         lastDeleted = removed.slice().sort((a, b) => a.index - b.index);
         // Eliminar de atrás hacia delante para conservar índices.
         removed.slice().sort((a, b) => b.index - a.index).forEach((r) => fields.splice(r.index, 1));
+        updatePendingConfirmBadge();
         clearSettings();
         showToast(removed.length > 1 ? 'Sección y sus preguntas eliminadas' : 'Elemento eliminado', 'dark', { label: 'Deshacer', onAction: undoDelete, duration: 5000 });
     }
@@ -1918,17 +1929,174 @@
         };
     }
 
+    /* ---------- Control de cambios destructivos (formularios publicados / con respuestas) ---------- */
+    const STRUCTURAL_TYPES = new Set(['section', 'page']);
+    const CHOICE_OPTION_TYPES = new Set(['radio', 'checkbox', 'select', 'ranking']);
+
+    function normalizeOptList(raw) {
+        let arr = raw;
+        if (typeof arr === 'string' && arr !== '') {
+            try { arr = JSON.parse(arr); } catch (e) { arr = []; }
+        }
+        if (!Array.isArray(arr)) return [];
+        const seen = new Set();
+        const out = [];
+        arr.forEach((v) => {
+            if (v === null || v === undefined) return;
+            const s = String(v).trim();
+            if (s !== '' && !seen.has(s)) {
+                seen.add(s);
+                out.push(s);
+            }
+        });
+        return out;
+    }
+
+    function decodeOptsObj(raw) {
+        if (raw && typeof raw === 'object') return raw;
+        if (typeof raw === 'string' && raw !== '') {
+            try {
+                const d = JSON.parse(raw);
+                return (d && typeof d === 'object') ? d : {};
+            } catch (e) {
+                return {};
+            }
+        }
+        return {};
+    }
+
+    function detectBreakingChanges(baseList, currentList) {
+        const breaking = [];
+        if (!Array.isArray(baseList) || baseList.length === 0) {
+            return breaking;
+        }
+        const currentById = new Map();
+        (currentList || []).forEach((f) => {
+            if (f && f.id) {
+                currentById.set(Number(f.id), f);
+            }
+        });
+
+        baseList.forEach((old) => {
+            const oldId = Number(old.id || 0);
+            if (!oldId) return;
+            const oldType = String(old.type || '');
+            if (STRUCTURAL_TYPES.has(oldType)) return;
+            const label = String(old.label || '').trim() || 'Pregunta sin título';
+            const oldTypeLabel = (typeInfo[oldType] && typeInfo[oldType].label) || oldType;
+
+            if (!currentById.has(oldId)) {
+                breaking.push({
+                    kind: 'field_deleted',
+                    field_id: oldId,
+                    detail: 'Se elimina la pregunta «' + label + '» (' + oldTypeLabel + ')',
+                });
+                return;
+            }
+
+            const cur = currentById.get(oldId);
+            const newType = String(cur.type || '');
+            if (oldType !== newType) {
+                const newTypeLabel = (typeInfo[newType] && typeInfo[newType].label) || newType;
+                breaking.push({
+                    kind: 'type_changed',
+                    field_id: oldId,
+                    detail: '«' + label + '» cambia de tipo (' + oldTypeLabel + ' → ' + newTypeLabel + ')',
+                });
+                return;
+            }
+
+            if (CHOICE_OPTION_TYPES.has(oldType)) {
+                const oldOpts = normalizeOptList(old.options);
+                const newSet = new Set(normalizeOptList(cur.options));
+                const removed = oldOpts.filter((o) => !newSet.has(o));
+                if (removed.length > 0) {
+                    const preview = removed.slice(0, 4).join(', ') + (removed.length > 4 ? ' (+' + (removed.length - 4) + ' más)' : '');
+                    breaking.push({
+                        kind: 'options_removed',
+                        field_id: oldId,
+                        detail: 'Se eliminan opciones en «' + label + '»: ' + preview,
+                    });
+                }
+            } else if (oldType === 'matrix') {
+                const oldObj = decodeOptsObj(old.options);
+                const newObj = decodeOptsObj(cur.options);
+                const removed = [];
+                [['rows', 'fila'], ['cols', 'columna'], ['columns', 'columna']].forEach(([k, kind]) => {
+                    if (!Array.isArray(oldObj[k])) return;
+                    const oldItems = normalizeOptList(oldObj[k]);
+                    const newRaw = newObj[k] || (k === 'cols' ? newObj.columns : (k === 'columns' ? newObj.cols : []));
+                    const newSet = new Set(normalizeOptList(newRaw));
+                    oldItems.forEach((item) => {
+                        if (!newSet.has(item)) removed.push(kind + ' «' + item + '»');
+                    });
+                });
+                if (removed.length > 0) {
+                    const preview = removed.slice(0, 4).join(', ') + (removed.length > 4 ? ' (+' + (removed.length - 4) + ' más)' : '');
+                    breaking.push({
+                        kind: 'options_removed',
+                        field_id: oldId,
+                        detail: 'Se eliminan opciones en «' + label + '»: ' + preview,
+                    });
+                }
+            }
+        });
+
+        return breaking;
+    }
+
+    function updatePendingConfirmBadge() {
+        const badge = document.getElementById('builderPendingConfirmBadge');
+        if (!badge) return;
+        const guarded = RESPONSES_COUNT > 0 || FORM_STATUS === 'published';
+        const hasBreaking = guarded && detectBreakingChanges(liveFields, fields).length > 0;
+        badge.classList.toggle('d-none', !hasBreaking);
+    }
+
+    function openBreakingChangesModal(breakingList) {
+        const modalEl = document.getElementById('breakingChangesModal');
+        const listEl = document.getElementById('breakingChangesList');
+        if (!modalEl || !listEl || typeof bootstrap === 'undefined') {
+            return false;
+        }
+        listEl.innerHTML = (breakingList || []).map((item) =>
+            '<li class="gf-breaking-item"><i class="fa-solid fa-circle-exclamation me-2" aria-hidden="true"></i><span>' +
+            esc(item.detail || 'Cambio destructivo detectado') +
+            '</span></li>'
+        ).join('');
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        return true;
+    }
+
+    const confirmBreakingBtn = document.getElementById('btnConfirmBreakingSave');
+    if (confirmBreakingBtn) {
+        confirmBreakingBtn.addEventListener('click', () => {
+            const modalEl = document.getElementById('breakingChangesModal');
+            if (modalEl && typeof bootstrap !== 'undefined') {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            saveStructure({ confirmBreaking: true });
+        });
+    }
+
     function markDirty() {
         dirty = true;
         refreshSaveBtn();
+        updatePendingConfirmBadge();
         clearTimeout(autoSaveTimer);
         autoSaveTimer = setTimeout(() => { autoSaveTimer = null; autoSave(); }, 2000);
     }
 
     // Autoguardado al BORRADOR (no commitea): es liviano, no toca la revisión
     // y sirve para que recargar el constructor no pierda el trabajo.
+    // Si hay cambios destructivos en un formulario publicado o con respuestas,
+    // se omite el autoguardado hasta que el usuario confirme explícitamente.
     async function autoSave() {
         if (!dirty || draftSaving || saving) return false;
+        if ((RESPONSES_COUNT > 0 || FORM_STATUS === 'published') && detectBreakingChanges(liveFields, fields).length > 0) {
+            updatePendingConfirmBadge();
+            return false;
+        }
         draftSaving = true;
         draftPromise = saveDraft().finally(() => {
             draftSaving = false;
@@ -1971,6 +2139,16 @@
         if (saving) {
             return;
         }
+
+        // Control de integridad: si el formulario tiene respuestas y existen
+        // cambios destructivos sin confirmar, interceptar antes de mutar el botón.
+        if (RESPONSES_COUNT > 0 && !opts.confirmBreaking) {
+            const breaking = detectBreakingChanges(liveFields, fields);
+            if (breaking.length > 0 && openBreakingChangesModal(breaking)) {
+                return;
+            }
+        }
+
         saving = true;
 
         let original = null;
@@ -2012,20 +2190,35 @@
             return;
         }
 
+        const requestBody = opts.confirmBreaking
+            ? JSON.stringify(Object.assign({}, payload, { confirm_breaking_changes: 1 }))
+            : payloadJson;
+
         try {
             const res = await fetch('/forms/' + FORM_ID + '/builder/save', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF },
-                body: payloadJson,
+                body: requestBody,
             });
             const data = await res.json();
-            if (data.ok) {
+            if (res.status === 409 && data && data.code === 'breaking_changes') {
+                dirty = true;
+                openBreakingChangesModal(data.breaking_changes || []);
+            } else if (data.ok) {
                 lastSavedJson = payloadJson;
                 // El commit limpia el borrador del servidor, así que lo que el
                 // lector de la vista previa va a encontrar (si no hay borrador,
                 // la estructura viva) es ESTE payload: no queda nada que vaciar.
                 lastDraftJson = payloadJson;
+                if (Array.isArray(data.live_fields)) {
+                    liveFields = data.live_fields;
+                }
+                if (data.schema_version) {
+                    const vBadge = document.getElementById('builderVersionBadge');
+                    if (vBadge) vBadge.textContent = 'v' + String(data.schema_version);
+                }
                 dirty = false;
+                updatePendingConfirmBadge();
                 el.titleText.textContent = payload.title;
                 showToast('Estructura guardada correctamente', 'success');
             } else {

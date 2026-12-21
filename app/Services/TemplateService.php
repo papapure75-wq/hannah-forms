@@ -155,6 +155,63 @@ final class TemplateService
     }
 
     /**
+     * Carga una plantilla del sistema (JSON) o una plantilla propia (`user:{id}`)
+     * verificando que el usuario `$userId` tenga permiso para verla/usarla.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function loadForUser(string $key, int $userId): ?array
+    {
+        $key = trim($key);
+        if (str_starts_with($key, 'user:')) {
+            $rawId = substr($key, 5);
+            if (!ctype_digit($rawId) || (int) $rawId <= 0) {
+                return null;
+            }
+            $row = \App\Models\FormTemplate::findVisibleFor((int) $rawId, $userId);
+            if ($row === null) {
+                return null;
+            }
+            $schema = json_decode((string) ($row['schema_json'] ?? ''), true);
+            if (!is_array($schema) || !is_array($schema['fields'] ?? null)) {
+                return null;
+            }
+            return [
+                'key'         => 'user:' . (int) $row['id'],
+                'name'        => (string) ($row['name'] ?? ''),
+                'description' => (string) ($row['description'] ?? ''),
+                'settings'    => is_array($schema['settings'] ?? null) ? $schema['settings'] : [],
+                'fields'      => $schema['fields'],
+            ];
+        }
+
+        return self::load($key);
+    }
+
+    /**
+     * Limpia los ajustes antes de guardar un formulario como plantilla reutilizable:
+     * conserva comportamiento/quiz/tipografía/idioma y quita datos privados de
+     * destinatarios, webhooks o listas de acceso.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    public static function sanitizeSettingsForTemplate(array $settings): array
+    {
+        $norm = FormSettings::normalize($settings);
+        $norm['notify']['enabled'] = false;
+        $norm['notify']['emails'] = [];
+        $norm['webhook']['url'] = '';
+        $norm['webhook']['secret'] = '';
+        $norm['schedule']['open_at'] = null;
+        $norm['schedule']['close_at'] = null;
+        if (in_array($norm['access']['mode'] ?? 'public', ['allowlist', 'roster'], true)) {
+            $norm['access']['mode'] = 'public';
+        }
+        return $norm;
+    }
+
+    /**
      * Traduce el formato declarativo (refs) al contrato wire del builder.
      *
      * @param array<int, mixed> $fields campos del JSON de la plantilla
@@ -247,6 +304,7 @@ final class TemplateService
                 // user-agent y respuestas personales, y nadie se enteraría
                 // hasta que un dato se hubiera leakado.
                 'is_pii'      => $isStructural ? false : (bool) ($field['is_pii'] ?? false),
+                'show_header' => $type === 'page' ? (!array_key_exists('show_header', $field) || (bool) $field['show_header']) : true,
                 'options'     => self::normalizeOptions($field['options'] ?? []),
                 'validations' => $isStructural ? [] : self::normalizeValidations($field['validations'] ?? []),
                 'parent_id'   => $parents[$ref] === null ? null : self::uid((int) $parents[$ref]),
@@ -332,6 +390,9 @@ final class TemplateService
                     null,
                     (bool) ($item['is_pii'] ?? false)
                 );
+                if ($type === 'page' && array_key_exists('show_header', $item) && !$item['show_header']) {
+                    $db->execute('UPDATE fields SET show_header = 0 WHERE id = :id', ['id' => $id]);
+                }
                 $uidToId[$uid] = $id;
                 $idToUid[$id] = $uid;
             }
@@ -419,6 +480,9 @@ final class TemplateService
             }
             if (!empty($f['is_pii'])) {
                 $item['is_pii'] = true;
+            }
+            if (($f['type'] ?? '') === 'page' && array_key_exists('show_header', $f) && (int) $f['show_header'] === 0) {
+                $item['show_header'] = false;
             }
             $options = (array) ($f['options'] ?? []);
             if ($options !== []) {

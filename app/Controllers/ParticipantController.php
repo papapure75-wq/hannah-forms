@@ -613,7 +613,7 @@ final class ParticipantController
             Response::redirect('/login');
             return null;
         }
-        if (!Access::canEdit((int) ($form['user_id'] ?? 0))) {
+        if (!Access::canEdit((int) ($form['user_id'] ?? 0), (int) ($form['id'] ?? 0))) {
             Response::abort(403);
             return null;
         }

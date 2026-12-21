@@ -351,4 +351,151 @@
             }
         });
     });
+
+    // 9. Infraestructura AJAX ligera: vfSyncCsrf, vfToast mejorado y vfRequest
+    window.vfSyncCsrf = function (token) {
+        if (!token || typeof token !== 'string') {
+            return;
+        }
+        if (document.body) {
+            document.body.setAttribute('data-csrf', token);
+        }
+        document.querySelectorAll('input[name="_token"]').forEach(function (inp) {
+            inp.value = token;
+        });
+    };
+
+    window.vfToast = function (msg, type, opts) {
+        if (!msg) {
+            return;
+        }
+        opts = opts || {};
+        var tone = ['success', 'danger', 'warning', 'info'].indexOf(type) !== -1 ? type : 'success';
+        var wrap = document.getElementById('gfToastWrap');
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'gfToastWrap';
+            wrap.className = 'gf-toast-wrap';
+            wrap.setAttribute('role', 'status');
+            wrap.setAttribute('aria-live', 'polite');
+            document.body.appendChild(wrap);
+        }
+
+        var toast = document.createElement('div');
+        toast.className = 'gf-toast gf-toast-' + tone;
+
+        var iconWrap = document.createElement('span');
+        iconWrap.className = 'gf-toast-icon';
+        var icon = document.createElement('i');
+        var iconCls = tone === 'danger'
+            ? 'fa-circle-xmark'
+            : (tone === 'warning' ? 'fa-triangle-exclamation' : (tone === 'info' ? 'fa-circle-info' : 'fa-circle-check'));
+        icon.className = 'fa-solid ' + iconCls;
+        icon.setAttribute('aria-hidden', 'true');
+        iconWrap.appendChild(icon);
+
+        var body = document.createElement('div');
+        body.className = 'gf-toast-body';
+        var textSpan = document.createElement('span');
+        textSpan.className = 'gf-toast-msg';
+        textSpan.textContent = String(msg);
+        body.appendChild(textSpan);
+
+        if (opts.actionLabel && opts.actionHref) {
+            var link = document.createElement('a');
+            link.className = 'gf-toast-link';
+            link.href = String(opts.actionHref);
+            link.textContent = String(opts.actionLabel);
+            body.appendChild(link);
+        }
+
+        var closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'gf-toast-close';
+        closeBtn.setAttribute('aria-label', 'Cerrar aviso');
+        var closeIcon = document.createElement('i');
+        closeIcon.className = 'fa-solid fa-xmark';
+        closeIcon.setAttribute('aria-hidden', 'true');
+        closeBtn.appendChild(closeIcon);
+
+        toast.appendChild(iconWrap);
+        toast.appendChild(body);
+        toast.appendChild(closeBtn);
+        wrap.appendChild(toast);
+
+        var removed = false;
+        var dismiss = function () {
+            if (removed) {
+                return;
+            }
+            removed = true;
+            toast.classList.remove('is-visible');
+            setTimeout(function () {
+                if (toast.parentNode) {
+                    toast.parentNode.removeChild(toast);
+                }
+            }, 220);
+        };
+
+        closeBtn.addEventListener('click', dismiss);
+        setTimeout(function () {
+            toast.classList.add('is-visible');
+        }, 16);
+        setTimeout(dismiss, opts.duration || (opts.actionHref ? 5200 : 3400));
+    };
+
+    window.vfRequest = function (url, options) {
+        options = options || {};
+        var btn = options.button || null;
+        var method = (options.method || 'POST').toUpperCase();
+        var headers = {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest'
+        };
+        var csrf = document.body ? (document.body.getAttribute('data-csrf') || '') : '';
+        if (csrf) {
+            headers['X-CSRF-Token'] = csrf;
+        }
+        var body = options.body || null;
+        if (options.form && typeof FormData !== 'undefined') {
+            body = new FormData(options.form);
+        } else if (body && !(body instanceof FormData) && typeof body === 'object') {
+            headers['Content-Type'] = 'application/json; charset=utf-8';
+            body = JSON.stringify(body);
+        }
+
+        var prevDisabled = false;
+        if (btn) {
+            prevDisabled = btn.disabled;
+            btn.disabled = true;
+            btn.classList.add('gf-btn-busy');
+        }
+
+        return fetch(url, {
+            method: method,
+            credentials: 'same-origin',
+            headers: headers,
+            body: body
+        }).then(function (res) {
+            var ct = (res.headers && res.headers.get) ? (res.headers.get('content-type') || '') : '';
+            if (ct.indexOf('application/json') === -1) {
+                throw new Error('Respuesta inesperada del servidor.');
+            }
+            return res.json().then(function (json) {
+                if (json && json.csrf_token) {
+                    window.vfSyncCsrf(json.csrf_token);
+                }
+                return {
+                    ok: res.ok && json && json.ok !== false,
+                    status: res.status,
+                    json: json || {}
+                };
+            });
+        }).finally(function () {
+            if (btn) {
+                btn.disabled = prevDisabled;
+                btn.classList.remove('gf-btn-busy');
+            }
+        });
+    };
 })();

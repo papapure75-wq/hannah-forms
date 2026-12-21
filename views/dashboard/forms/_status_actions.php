@@ -31,8 +31,8 @@ $mainSlot = ($form['status'] === 'draft' && !$reviewRequired) || $form['status']
     <div class="gf-ficha-actions-left">
         <?php if ($canDelete): ?>
         <form method="post" action="/forms/<?= (int) $form['id'] ?>/delete" id="formDelete" data-vf-async="slots" class="m-0"
-              data-confirm="¿Eliminar este formulario y todas sus respuestas? Esta acción no se puede deshacer."
-              data-confirm-ok="Eliminar formulario">
+              data-confirm="¿Mover este formulario a la papelera? Dejará de estar disponible al público, pero podrás restaurarlo junto con sus respuestas."
+              data-confirm-ok="Mover a papelera">
             <?= \App\Core\Csrf::field() ?>
             <button type="submit" class="btn gf-btn-danger-ghost app-form-cta"><i class="fa-solid fa-trash me-1"></i>Eliminar</button>
         </form>

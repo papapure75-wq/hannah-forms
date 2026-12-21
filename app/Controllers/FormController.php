@@ -54,7 +54,7 @@ class FormController
 
         $template = null;
         if ($templateKey !== '') {
-            $template = TemplateService::load($templateKey);
+            $template = TemplateService::loadForUser($templateKey, (int) Auth::id());
             if ($template === null) {
                 Session::flash('error', 'La plantilla seleccionada no existe.');
                 Response::redirect('/dashboard');
@@ -154,19 +154,35 @@ class FormController
             return;
         }
 
-        if (!$this->canEdit($form, (int) $user['id'])) {
+        if (!$this->canAccess($form, (int) $user['id'])) {
             Response::forbidden();
             return;
         }
 
+        $canEdit = $this->canEdit($form, (int) $user['id']);
+        $canShare = Access::canShare((int) $form['user_id']);
+        $shareLevel = ((int) $form['user_id'] === (int) $user['id'])
+            ? null
+            : Access::shareLevel($id);
+
         $settings = Form::settings($id);
+        $ownerId = (int) $form['user_id'];
 
         View::render('dashboard/forms/show', [
-            'form'       => $form,
-            'user'       => $user,
-            'csrf'       => Csrf::token(),
-            'canDelete'  => $this->canDelete($form, (int) $user['id']),
-            'settings'   => $settings,
+            'form'            => $form,
+            'user'            => $user,
+            'csrf'            => Csrf::token(),
+            'canEdit'         => $canEdit,
+            'canDelete'       => $this->canDelete($form, (int) $user['id']),
+            'canShare'        => $canShare,
+            'shareLevel'      => $shareLevel,
+            'ownerFolders'    => $canEdit ? \App\Models\FormFolder::forOwner($ownerId) : [],
+            'formTags'        => \App\Models\FormTag::forForm($id),
+            'ownerTags'       => $canEdit ? \App\Models\FormTag::forOwner($ownerId) : [],
+            'shares'          => $canShare ? \App\Models\FormShare::forForm($id) : [],
+            'shareableUsers'  => $canShare ? \App\Models\FormShare::shareableUsers($ownerId) : [],
+            'shareableGroups' => $canShare ? \App\Models\FormShare::shareableGroups() : [],
+            'settings'        => $settings,
             'shareUrl'   => \App\Core\PublicUrl::fillUrl((string) $form['slug']),
             'embedUrl'   => \App\Core\PublicUrl::embedUrl((string) $form['slug']),
             // La URL se dedujo (o se resolvió a una dirección local): el enlace
@@ -177,6 +193,7 @@ class FormController
             'reviewRequired' => ReviewPolicy::requiredFor($form),
             'canReview'      => Auth::can('forms.review'),
             'reviewTrail'    => Form::reviewTrail($id),
+            'changeLog'      => \App\Models\FormChangeLog::recentForForm($id, 15),
             // Las etiquetas de los campos de tipo email alimentan el datalist de
             // la confirmación: `notify.confirmation.to_field` se resuelve por
             // etiqueta EXACTA y `Notifier` se come el fallo en silencio (una
@@ -656,6 +673,11 @@ class FormController
         return false;
     }
 
+    /**
+     * Mueve un formulario activo a la papelera (soft delete).
+     * Las respuestas y archivos adjuntos se conservan intactos hasta la
+     * eliminación definitiva (`purge`).
+     */
     public function delete(int $id): void
     {
         $form = Form::find($id);
@@ -679,42 +701,256 @@ class FormController
             return;
         }
 
-        // P10/F1.1: dos fases. Primero se RECOLECTAN las rutas (mientras las
-        // filas `answers` existen: la cascada de BD las borra con el form y
-        // después no hay nada que leer, el archivo se queda huérfano para
-        // siempre), luego se borra el form, y solo tras el commit se desenlaza
-        // del disco. Purgar antes del delete rompe la operación si el delete
-        // falla: el formulario seguiría existiendo con respuestas apuntando a
-        // adjuntos inexistentes (404 permanente en /attachments/{id}).
+        Form::softDelete($id, (int) $user['id']);
+
+        \App\Core\SecurityLog::record('form.trash', 'formulario #' . $id . ' (' . (string) $form['slug'] . ')');
+
+        if (Response::wantsJson()) {
+            $fromDash = trim((string) Request::post('context', '')) === 'dashboard';
+            $payload = [
+                'ok'         => true,
+                'message'    => 'Formulario movido a la papelera.',
+                'data'       => [
+                    'form_id' => $id,
+                    'stats'   => $this->dashboardStatsFor($user),
+                ],
+                'csrf_token' => Csrf::token(),
+            ];
+            if (!$fromDash) {
+                $payload['redirect'] = '/dashboard';
+            }
+            Response::json($payload);
+            return;
+        }
+
+        Session::flash('success', 'Formulario movido a la papelera.');
+        Response::redirect('/dashboard');
+        return;
+    }
+
+    /**
+     * Restaura un formulario desde la papelera. Si otro formulario tomó su
+     * slug mientras estaba eliminado, asigna uno único y avisa en el flash.
+     */
+    public function restore(int $id): void
+    {
+        $form = Form::findTrashed($id);
+        $user = Auth::user();
+
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado en la papelera.', 'error' => 'Formulario no encontrado en la papelera.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!$this->canDelete($form, (int) $user['id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para restaurar este formulario.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token inválido.');
+            Response::redirect('/dashboard?estado=trash');
+            return;
+        }
+
+        $res = Form::restore($id);
+        if ($res === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+
+        $detail = 'formulario #' . $id . ' (' . $res['slug'] . ')';
+        if ($res['slug_changed']) {
+            $detail .= ' [slug renombrado desde ' . $res['original_slug'] . ']';
+        }
+        \App\Core\SecurityLog::record('form.restore', $detail);
+
+        $msg = $res['slug_changed']
+            ? 'Formulario restaurado. Como la URL «' . $res['original_slug'] . '» ya estaba en uso, se asignó «' . $res['slug'] . '».'
+            : 'Formulario restaurado correctamente.';
+
+        if (Response::wantsJson()) {
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'form_id'         => $id,
+                    'slug'            => $res['slug'],
+                    'slug_changed'    => $res['slug_changed'],
+                    'stats'           => $this->dashboardStatsFor($user),
+                    'own_trash_count' => count(Form::trashedIdsForUser((int) $user['id'])),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', $msg);
+        Response::redirect('/dashboard');
+        return;
+    }
+
+    /**
+     * Elimina definitivamente un formulario en la papelera, junto con sus
+     * respuestas y archivos adjuntos físicos en `storage/`.
+     */
+    public function purge(int $id): void
+    {
+        $form = Form::findTrashed($id);
+        $user = Auth::user();
+
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado en la papelera.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!$this->canDelete($form, (int) $user['id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para eliminar definitivamente este formulario.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token inválido.');
+            Response::redirect('/dashboard?estado=trash');
+            return;
+        }
+
+        // P10/F1.1: purga en dos fases. Primero se recolectan las rutas mientras
+        // existen las filas `answers`, luego se borra el formulario en BD y solo
+        // después se eliminan los archivos físicos en disco.
         $orphanPaths = \App\Services\Uploader::pendingForForm($id);
 
         Form::delete($id);
 
-        // Ya sin filas que referencien los archivos: un fallo aquí solo deja
-        // huérfanos en disco, que es el mal recuperable.
         try {
             \App\Services\Uploader::purgePaths($orphanPaths);
         } catch (\Throwable $e) {
             error_log('[FormController] purgeForm(' . $id . '): ' . $e->getMessage());
         }
 
-        \App\Core\SecurityLog::record('form.delete', 'formulario #' . $id . ' (' . (string) $form['slug'] . ')');
+        \App\Core\SecurityLog::record(
+            'form.purge',
+            'formulario #' . $id . ' (' . Form::originalSlug((string) $form['slug']) . ')'
+        );
 
-        // Sin recarga, el destino es `/dashboard` en el sobre y no un 302: la
-        // ficha de un formulario borrado ya no existe, así que no hay nada que
-        // repintar — solo a dónde ir. `FormPanel::slots()` no sirve aquí por
-        // eso, y por eso lleva `$redirect` aparte.
         if (Response::wantsJson()) {
             Response::json([
-                'ok'       => true,
-                'message'  => 'Formulario eliminado.',
-                'redirect' => '/dashboard',
+                'ok'         => true,
+                'message'    => 'Formulario eliminado definitivamente.',
+                'data'       => [
+                    'form_id'         => $id,
+                    'stats'           => $this->dashboardStatsFor($user),
+                    'own_trash_count' => count(Form::trashedIdsForUser((int) $user['id'])),
+                ],
+                'csrf_token' => Csrf::token(),
             ]);
             return;
         }
 
-        Session::flash('success', 'Formulario eliminado.');
-        Response::redirect('/dashboard');
+        Session::flash('success', 'Formulario eliminado definitivamente.');
+        Response::redirect('/dashboard?estado=trash');
+        return;
+    }
+
+    /**
+     * Vacía la papelera eliminando definitivamente solo los formularios en
+     * papelera propiedad del usuario actual.
+     */
+    public function emptyTrash(): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token inválido.');
+            Response::redirect('/dashboard?estado=trash');
+            return;
+        }
+
+        $userId = (int) $user['id'];
+        $ids = Form::trashedIdsForUser($userId);
+        $purged = 0;
+
+        foreach ($ids as $fid) {
+            $form = Form::findTrashed($fid);
+            if ($form === null || !$this->canDelete($form, $userId)) {
+                continue;
+            }
+            $orphanPaths = \App\Services\Uploader::pendingForForm($fid);
+            Form::delete($fid);
+            try {
+                \App\Services\Uploader::purgePaths($orphanPaths);
+            } catch (\Throwable $e) {
+                error_log('[FormController] emptyTrash(' . $fid . '): ' . $e->getMessage());
+            }
+            \App\Core\SecurityLog::record(
+                'form.purge',
+                'formulario #' . $fid . ' (' . Form::originalSlug((string) $form['slug']) . ') [vaciar papelera]'
+            );
+            $purged++;
+        }
+
+        $msg = $purged === 0
+            ? 'Tu papelera ya estaba vacía.'
+            : ($purged === 1
+                ? 'Se eliminó definitivamente 1 formulario de tu papelera.'
+                : 'Se eliminaron definitivamente ' . $purged . ' formularios de tu papelera.');
+
+        if (Response::wantsJson()) {
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'purged'          => $purged,
+                    'purged_ids'      => $ids,
+                    'stats'           => $this->dashboardStatsFor($user),
+                    'own_trash_count' => 0,
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', $msg);
+        Response::redirect('/dashboard?estado=trash');
         return;
     }
 
@@ -831,19 +1067,244 @@ class FormController
 
         // RBAC (duplicar = crear) + F5.3 (techo de formularios por hora).
         if (!Auth::can('forms.create')) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para duplicar formularios.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
             Response::forbidden();
             return;
         }
         if (!DashboardLimit::createAllowed()) {
-            Session::flash('error', 'Llegaste al límite de formularios por hora. Intenta más tarde.');
+            $limitMsg = 'Llegaste al límite de formularios por hora. Intenta más tarde.';
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $limitMsg, 'error' => $limitMsg], 429);
+                return;
+            }
+            Session::flash('error', $limitMsg);
             Response::redirect('/forms/' . $id);
             return;
         }
 
-        $newId = Form::duplicate($id);
+        $newId = \App\Services\FormCloneService::clone($id, (int) $user['id'], 'Copia de ');
         \App\Core\SecurityLog::record('form.duplicate', 'copia de #' . $id . ' creada como #' . $newId);
+
+        if (Response::wantsJson()) {
+            $newForm = Form::find($newId, false);
+            $cardHtml = '';
+            if ($newForm !== null) {
+                $newForm['submissions_count'] = 0;
+                $newForm['last_submission_at'] = '';
+                $cardHtml = View::partial('dashboard/_form_card', [
+                    'form'         => $newForm,
+                    'user'         => $user,
+                    'tagsByForm'   => [],
+                    'sharesByForm' => [],
+                    'activity'     => ['forms' => [], 'max' => 0],
+                    'canCreate'    => Auth::can('forms.create'),
+                    'canReview'    => Auth::can('forms.review'),
+                ]);
+            }
+            Response::json([
+                'ok'         => true,
+                'message'    => 'Formulario duplicado. La copia está en borrador.',
+                'data'       => [
+                    'form_id'   => $newId,
+                    'url'       => '/forms/' . $newId,
+                    'card_html' => $cardHtml,
+                    'stats'     => $this->dashboardStatsFor($user),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
         Session::flash('success', 'Formulario duplicado. La copia está en borrador.');
         Response::redirect('/forms/' . $newId);
+        return;
+    }
+
+    /**
+     * Guarda la estructura actual de un formulario como plantilla reutilizable
+     * (`personal` para cualquier dueño; `global` solo para administradores).
+     */
+    public function saveAsTemplate(int $id): void
+    {
+        $form = Form::find($id);
+        $user = Auth::user();
+
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!$this->canEdit($form, (int) $user['id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Sin permiso.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+
+        $returnTo = trim(Request::post('return_to', ''));
+        $redirect = ($returnTo === '/dashboard') ? '/dashboard' : ('/forms/' . $id);
+
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect($redirect);
+            return;
+        }
+
+        $name = trim(Request::post('name', ''));
+        $description = trim(Request::post('description', ''));
+        $requestedScope = trim(Request::post('scope', 'personal'));
+
+        if ($name === '') {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Indica un nombre para la plantilla.', 'error' => 'Indica un nombre para la plantilla.'], 422);
+                return;
+            }
+            Session::flash('error', 'Indica un nombre para la plantilla.');
+            Response::redirect($redirect);
+            return;
+        }
+        if (mb_strlen($name) > 190) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'El nombre de la plantilla no puede superar los 190 caracteres.', 'error' => 'Nombre demasiado largo.'], 422);
+                return;
+            }
+            Session::flash('error', 'El nombre de la plantilla no puede superar los 190 caracteres.');
+            Response::redirect($redirect);
+            return;
+        }
+        if (mb_strlen($description) > 500) {
+            $description = mb_substr($description, 0, 500);
+        }
+
+        $scope = ($requestedScope === \App\Models\FormTemplate::SCOPE_GLOBAL && Auth::can('admin.access'))
+            ? \App\Models\FormTemplate::SCOPE_GLOBAL
+            : \App\Models\FormTemplate::SCOPE_PERSONAL;
+
+        $cleanSettings = TemplateService::sanitizeSettingsForTemplate(Form::settingsFrom($form));
+        $payload = TemplateService::exportPayload($form, $cleanSettings);
+        $payload['name'] = $name;
+        $payload['description'] = $description;
+
+        $questionsCount = 0;
+        foreach ((array) ($form['fields'] ?? []) as $field) {
+            $type = (string) ($field['type'] ?? '');
+            if ($type !== '' && $type !== 'page' && $type !== 'section') {
+                $questionsCount++;
+            }
+        }
+
+        $tplId = \App\Models\FormTemplate::create(
+            (int) $user['id'],
+            $scope,
+            $name,
+            $description,
+            $payload,
+            $questionsCount
+        );
+
+        \App\Core\SecurityLog::record(
+            'template.create',
+            'plantilla #' . $tplId . ' (' . $scope . ') desde formulario #' . $id
+        );
+
+        $msg = $scope === \App\Models\FormTemplate::SCOPE_GLOBAL
+            ? 'Plantilla «' . $name . '» guardada para toda la instancia.'
+            : 'Plantilla «' . $name . '» guardada en Mis plantillas.';
+
+        if (Response::wantsJson()) {
+            $userTemplates = \App\Models\FormTemplate::listForUser((int) $user['id'], Auth::can('admin.access'));
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'template_id'    => $tplId,
+                    'count'          => count($userTemplates),
+                    'templates_html' => View::partial('dashboard/_user_templates_pane', ['userTemplates' => $userTemplates]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', $msg);
+        Response::redirect($redirect);
+        return;
+    }
+
+    /** Elimina una plantilla propia (solo su dueño o un administrador). */
+    public function deleteTemplate(int $id): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/dashboard');
+            return;
+        }
+
+        $template = \App\Models\FormTemplate::find($id);
+        if ($template === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Plantilla no encontrada.', 'error' => 'Plantilla no encontrada.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+
+        if (!\App\Models\FormTemplate::canManage($template, (int) $user['id'], Auth::can('admin.access'))) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para eliminar esta plantilla.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+
+        \App\Models\FormTemplate::delete($id);
+        \App\Core\SecurityLog::record('template.delete', 'plantilla #' . $id . ' (' . (string) ($template['name'] ?? '') . ')');
+        $msg = 'Plantilla «' . (string) ($template['name'] ?? '') . '» eliminada.';
+
+        if (Response::wantsJson()) {
+            $userTemplates = \App\Models\FormTemplate::listForUser((int) $user['id'], Auth::can('admin.access'));
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'template_id'    => $id,
+                    'count'          => count($userTemplates),
+                    'templates_html' => View::partial('dashboard/_user_templates_pane', ['userTemplates' => $userTemplates]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', $msg);
+        Response::redirect('/dashboard');
         return;
     }
 
@@ -865,7 +1326,7 @@ class FormController
             Response::redirect('/login');
             return;
         }
-        if (!$this->canEdit($form, (int) $user['id'])) {
+        if (!$this->canAccess($form, (int) $user['id'])) {
             Response::forbidden();
             return;
         }
@@ -906,9 +1367,9 @@ class FormController
         // las preguntas para decidir: se le deja esta vista READ-ONLY, y solo del
         // formulario que está en su cola. `in_review` es justo el estado que la
         // bandeja le enseña; un borrador ajeno no es asunto suyo.
-        $canEdit = $this->canEdit($form, (int) $user['id']);
+        $canView = $this->canAccess($form, (int) $user['id']);
         $puedeRevisar = Auth::can('forms.review') && $form['status'] === 'in_review';
-        if (!$canEdit && !$puedeRevisar) {
+        if (!$canView && !$puedeRevisar) {
             Response::forbidden();
             return;
         }
@@ -920,8 +1381,8 @@ class FormController
             'user'     => $user,
             'settings' => Form::settingsFrom($form),
             // El revisor no abre la ficha (es del dueño): su vuelta es la bandeja.
-            'volverUrl'   => $canEdit ? '/forms/' . $id : '/review',
-            'volverLabel' => $canEdit ? 'Volver al formulario' : 'Volver a la bandeja',
+            'volverUrl'   => $canView ? '/forms/' . $id : '/review',
+            'volverLabel' => $canView ? 'Volver al formulario' : 'Volver a la bandeja',
         ], null);
     }
 
@@ -943,7 +1404,7 @@ class FormController
             Response::redirect('/login');
             return;
         }
-        if (!$this->canEdit($form, (int) $user['id'])) {
+        if (!Access::canExport((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -974,18 +1435,495 @@ class FormController
         }
     }
 
+    // ---- Carpetas, etiquetas y propiedad compartida (migración 0026) ----
+
+    public function createFolder(): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/dashboard');
+            return;
+        }
+
+        $name = trim((string) Request::post('name', ''));
+        $color = trim((string) Request::post('color', 'slate'));
+
+        try {
+            $fid = \App\Models\FormFolder::create((int) $user['id'], $name, $color);
+            if (Response::wantsJson()) {
+                $folders = \App\Models\FormFolder::forOwner((int) $user['id']);
+                Response::json([
+                    'ok'         => true,
+                    'message'    => 'Carpeta creada.',
+                    'data'       => [
+                        'folder_id'       => $fid,
+                        'folders'         => $folders,
+                        'modal_list_html' => View::partial('dashboard/_folders_modal_list', ['folders' => $folders]),
+                    ],
+                    'csrf_token' => Csrf::token(),
+                ]);
+                return;
+            }
+            Session::flash('success', 'Carpeta creada.');
+        } catch (\InvalidArgumentException|\RuntimeException $e) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $e->getMessage(), 'error' => $e->getMessage()], 422);
+                return;
+            }
+            Session::flash('error', $e->getMessage());
+        }
+        Response::redirect('/dashboard');
+    }
+
+    public function updateFolder(int $id): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/dashboard');
+            return;
+        }
+
+        $name = trim((string) Request::post('name', ''));
+        $color = trim((string) Request::post('color', 'slate'));
+
+        try {
+            $ok = \App\Models\FormFolder::update($id, (int) $user['id'], $name, $color);
+            if (!$ok) {
+                if (Response::wantsJson()) {
+                    Response::json(['ok' => false, 'message' => 'No tienes permiso para editar esta carpeta.', 'error' => 'Acceso denegado.'], 403);
+                    return;
+                }
+                Response::forbidden();
+                return;
+            }
+            if (Response::wantsJson()) {
+                $folders = \App\Models\FormFolder::forOwner((int) $user['id']);
+                Response::json([
+                    'ok'         => true,
+                    'message'    => 'Carpeta actualizada.',
+                    'data'       => [
+                        'folder_id'       => $id,
+                        'folders'         => $folders,
+                        'modal_list_html' => View::partial('dashboard/_folders_modal_list', ['folders' => $folders]),
+                    ],
+                    'csrf_token' => Csrf::token(),
+                ]);
+                return;
+            }
+            Session::flash('success', 'Carpeta actualizada.');
+        } catch (\InvalidArgumentException|\RuntimeException $e) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $e->getMessage(), 'error' => $e->getMessage()], 422);
+                return;
+            }
+            Session::flash('error', $e->getMessage());
+        }
+        Response::redirect('/dashboard');
+    }
+
+    public function deleteFolder(int $id): void
+    {
+        $user = Auth::user();
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/dashboard');
+            return;
+        }
+
+        $ok = \App\Models\FormFolder::delete($id, (int) $user['id']);
+        if (!$ok) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para eliminar esta carpeta.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        $msg = 'Carpeta eliminada. Sus formularios quedaron sin carpeta.';
+        if (Response::wantsJson()) {
+            $folders = \App\Models\FormFolder::forOwner((int) $user['id']);
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'folder_id'       => $id,
+                    'folders'         => $folders,
+                    'modal_list_html' => View::partial('dashboard/_folders_modal_list', ['folders' => $folders]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+        Session::flash('success', $msg);
+        Response::redirect('/dashboard');
+    }
+
+    /**
+     * Asigna carpeta y etiquetas a un formulario desde `/forms/{id}`.
+     * La carpeta y las etiquetas pertenecen estrictamente al propietario del
+     * formulario (`$form['user_id']`): nunca se permite asociar carpetas ajenas.
+     */
+    public function organize(int $id): void
+    {
+        $form = Form::find($id, false);
+        $user = Auth::user();
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!$this->canEdit($form, (int) $user['id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para organizar este formulario.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        $ownerId = (int) $form['user_id'];
+        $rawFolder = trim((string) Request::post('folder_id', ''));
+        $folderId = null;
+        if ($rawFolder !== '' && ctype_digit($rawFolder) && (int) $rawFolder > 0) {
+            $folder = \App\Models\FormFolder::findForOwner((int) $rawFolder, $ownerId);
+            if ($folder === null) {
+                if (Response::wantsJson()) {
+                    Response::json(['ok' => false, 'message' => 'La carpeta seleccionada no pertenece al propietario.', 'error' => 'Acceso denegado.'], 403);
+                    return;
+                }
+                Response::forbidden();
+                return;
+            }
+            $folderId = (int) $folder['id'];
+        }
+
+        Form::setFolder($id, $folderId);
+
+        $rawTags = (string) Request::post('tags', '');
+        $tagNames = array_values(array_filter(array_map('trim', explode(',', $rawTags)), static fn (string $t): bool => $t !== ''));
+        \App\Models\FormTag::syncForForm($id, $ownerId, $tagNames);
+
+        if (Response::wantsJson()) {
+            $savedTags = array_map(static fn (array $t): string => (string) $t['name'], \App\Models\FormTag::forForm($id));
+            Response::json([
+                'ok'         => true,
+                'message'    => 'Organización actualizada.',
+                'data'       => [
+                    'form_id'   => $id,
+                    'folder_id' => $folderId,
+                    'tags'      => $savedTags,
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', 'Organización actualizada.');
+        Response::redirect('/forms/' . $id);
+    }
+
+    public function addShare(int $id): void
+    {
+        $form = Form::find($id, false);
+        $user = Auth::user();
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Access::canShare((int) $form['user_id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para compartir este formulario.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        $targetType = trim((string) Request::post('target_type', 'user'));
+        $targetId = (int) Request::post('target_id', '0');
+        $level = trim((string) Request::post('access_level', 'viewer'));
+
+        if ($targetId <= 0 || !in_array($level, \App\Models\FormShare::LEVELS, true)) {
+            $err = 'Selecciona un destinatario y un nivel de acceso válidos.';
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $err, 'error' => $err], 422);
+                return;
+            }
+            Session::flash('error', $err);
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        $db = Database::getInstance(Config::db());
+        if ($targetType === 'group') {
+            $grp = $db->fetch('SELECT id, name FROM role_groups WHERE id = :id', ['id' => $targetId]);
+            if ($grp === null) {
+                $err = 'El grupo seleccionado no existe.';
+                if (Response::wantsJson()) {
+                    Response::json(['ok' => false, 'message' => $err, 'error' => $err], 422);
+                    return;
+                }
+                Session::flash('error', $err);
+                Response::redirect('/forms/' . $id);
+                return;
+            }
+            \App\Models\FormShare::grant($id, null, $targetId, $level, (int) $user['id']);
+            SecurityLog::record('form.share_add', 'formulario #' . $id . ' compartido con grupo «' . $grp['name'] . '» (' . $level . ')');
+            $msg = 'Acceso compartido con el grupo «' . $grp['name'] . '».';
+        } else {
+            if ($targetId === (int) $form['user_id']) {
+                $err = 'El propietario ya tiene control total del formulario.';
+                if (Response::wantsJson()) {
+                    Response::json(['ok' => false, 'message' => $err, 'error' => $err], 422);
+                    return;
+                }
+                Session::flash('error', $err);
+                Response::redirect('/forms/' . $id);
+                return;
+            }
+            $u = $db->fetch('SELECT id, name, email FROM users WHERE id = :id AND is_active = 1', ['id' => $targetId]);
+            if ($u === null) {
+                $err = 'El usuario seleccionado no existe o está inactivo.';
+                if (Response::wantsJson()) {
+                    Response::json(['ok' => false, 'message' => $err, 'error' => $err], 422);
+                    return;
+                }
+                Session::flash('error', $err);
+                Response::redirect('/forms/' . $id);
+                return;
+            }
+            \App\Models\FormShare::grant($id, $targetId, null, $level, (int) $user['id']);
+            SecurityLog::record('form.share_add', 'formulario #' . $id . ' compartido con usuario #' . $targetId . ' (' . $u['email'] . ', ' . $level . ')');
+            $msg = 'Acceso compartido con ' . $u['name'] . '.';
+        }
+
+        if (Response::wantsJson()) {
+            $shares = \App\Models\FormShare::forForm($id);
+            Response::json([
+                'ok'         => true,
+                'message'    => $msg,
+                'data'       => [
+                    'count'     => count($shares),
+                    'list_html' => View::partial('dashboard/forms/_share_modal_list', ['form' => $form, 'shares' => $shares]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', $msg);
+        Response::redirect('/forms/' . $id);
+    }
+
+    public function updateShare(int $id): void
+    {
+        $form = Form::find($id, false);
+        $user = Auth::user();
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Access::canShare((int) $form['user_id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para modificar permisos compartidos.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        $shareId = (int) Request::post('share_id', '0');
+        $level = trim((string) Request::post('access_level', ''));
+
+        if ($shareId <= 0 || !\App\Models\FormShare::updateLevel($shareId, $id, $level)) {
+            $err = 'No se pudo actualizar el nivel de acceso.';
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $err, 'error' => $err], 422);
+                return;
+            }
+            Session::flash('error', $err);
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        SecurityLog::record('form.share_update', 'formulario #' . $id . ' share #' . $shareId . ' → ' . $level);
+        if (Response::wantsJson()) {
+            $shares = \App\Models\FormShare::forForm($id);
+            Response::json([
+                'ok'         => true,
+                'message'    => 'Nivel de acceso actualizado.',
+                'data'       => [
+                    'count'     => count($shares),
+                    'list_html' => View::partial('dashboard/forms/_share_modal_list', ['form' => $form, 'shares' => $shares]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', 'Nivel de acceso actualizado.');
+        Response::redirect('/forms/' . $id);
+    }
+
+    public function revokeShare(int $id): void
+    {
+        $form = Form::find($id, false);
+        $user = Auth::user();
+        if ($form === null) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Formulario no encontrado.', 'error' => 'Formulario no encontrado.'], 404);
+                return;
+            }
+            Response::notFound();
+            return;
+        }
+        if ($user === null) {
+            Response::redirect('/login');
+            return;
+        }
+        if (!Access::canShare((int) $form['user_id'])) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'No tienes permiso para revocar accesos.', 'error' => 'Acceso denegado.'], 403);
+                return;
+            }
+            Response::forbidden();
+            return;
+        }
+        if (!Csrf::verifyRequest()) {
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => 'Token de seguridad inválido.', 'error' => 'Token inválido.', 'csrf_token' => Csrf::token()], 419);
+                return;
+            }
+            Session::flash('error', 'Token de seguridad inválido.');
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        $shareId = (int) Request::post('share_id', '0');
+        if ($shareId <= 0 || !\App\Models\FormShare::revoke($shareId, $id)) {
+            $err = 'No se encontró el acceso compartido.';
+            if (Response::wantsJson()) {
+                Response::json(['ok' => false, 'message' => $err, 'error' => $err], 404);
+                return;
+            }
+            Session::flash('error', $err);
+            Response::redirect('/forms/' . $id);
+            return;
+        }
+
+        SecurityLog::record('form.share_revoke', 'formulario #' . $id . ' share #' . $shareId . ' revocado');
+        if (Response::wantsJson()) {
+            $shares = \App\Models\FormShare::forForm($id);
+            Response::json([
+                'ok'         => true,
+                'message'    => 'Acceso revocado.',
+                'data'       => [
+                    'count'     => count($shares),
+                    'list_html' => View::partial('dashboard/forms/_share_modal_list', ['form' => $form, 'shares' => $shares]),
+                ],
+                'csrf_token' => Csrf::token(),
+            ]);
+            return;
+        }
+
+        Session::flash('success', 'Acceso revocado.');
+        Response::redirect('/forms/' . $id);
+    }
+
+    /** Contadores actualizados del dashboard para respuestas JSON en vivo. */
+    private function dashboardStatsFor(array $user): array
+    {
+        return Form::counts((int) $user['id'], Auth::can('forms.manage_all'));
+    }
+
     private function canAccess(array $form, int $userId): bool
     {
-        return Access::canView((int) $form['user_id']);
+        return Access::canView((int) $form['user_id'], (int) ($form['id'] ?? 0));
     }
 
     private function canEdit(array $form, int $userId): bool
     {
-        return Access::canEdit((int) $form['user_id']);
+        return Access::canEdit((int) $form['user_id'], (int) ($form['id'] ?? 0));
     }
 
     private function canDelete(array $form, int $userId): bool
     {
-        return Access::canDelete((int) $form['user_id']);
+        return Access::canDelete((int) $form['user_id'], (int) ($form['id'] ?? 0));
     }
 }

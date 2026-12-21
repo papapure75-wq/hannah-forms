@@ -57,9 +57,9 @@ receta de migración idempotente; los commands `/test`, `/migrate` y
   a dibujarse. `public/update.php` es el del actualizador, por lo mismo: no puede
   depender de columnas que la migración todavía no ha creado.
 - Autoload PSR-4 propio `App\` → `app/` (`config/autoload.php`): `Controllers` (15),
-  `Core` (el middleware vive en `Core/Middleware/Middleware.php`), `Models` (11),
-  `Services` (26), `lang/{es,en}.php`.
-  `views/` = 98 plantillas y partials con `View` (veintisiete con prefijo `_`, sin ruta
+  `Core` (el middleware vive en `Core/Middleware/Middleware.php`), `Models` (16),
+  `Services` (28), `lang/{es,en}.php`.
+  `views/` = 103 plantillas y partials con `View` (treinta y dos con prefijo `_`, sin ruta
   propia: se pintan dentro de otra); `public/assets/js/` = `builder`, `fill`,
   `dashboard`, `analytics`, `app`, `print`, `landing`, `theme-gf` + 3 librerías vendorizadas.
 - **Los recuentos de este fichero se miden, no se recuerdan**:

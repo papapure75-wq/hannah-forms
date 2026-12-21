@@ -36,6 +36,16 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
         }
     }
 }
+$canEdit = (bool) ($canEdit ?? true);
+$canShare = (bool) ($canShare ?? false);
+$shareLevel = $shareLevel ?? null;
+$ownerFolders = is_array($ownerFolders ?? null) ? $ownerFolders : [];
+$formTags = is_array($formTags ?? null) ? $formTags : [];
+$ownerTags = is_array($ownerTags ?? null) ? $ownerTags : [];
+$shares = is_array($shares ?? null) ? $shares : [];
+$shareableUsers = is_array($shareableUsers ?? null) ? $shareableUsers : [];
+$shareableGroups = is_array($shareableGroups ?? null) ? $shareableGroups : [];
+$formTagNames = array_map(static fn (array $t): string => (string) $t['name'], $formTags);
 ?>
 <div class="container px-lg-4">
 <div class="gf-ficha-wrap">
@@ -51,16 +61,30 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                 <div id="vfSlotStatusBadge" tabindex="-1">
                     <?= View::partial('dashboard/forms/_status_badge', ['form' => $form]) ?>
                 </div>
+                <span class="gf-version-pill" title="Versión de estructura">v<?= (int) ($form['schema_version'] ?? 1) ?></span>
+                <?php if ($shareLevel !== null): ?>
+                    <span class="gf-shared-badge gf-shared-<?= View::escape((string) $shareLevel) ?>">
+                        <i class="fa-solid fa-user-group me-1" aria-hidden="true"></i>Compartido · <?= $shareLevel === 'editor' ? 'Editor' : 'Solo lectura' ?>
+                    </span>
+                <?php endif; ?>
             </div>
         </div>
         <?php // Una sola acción primaria («Editar campos»); Participantes,
-              // Respuestas y Analítica con estilo neutro unificado, y el resto
-              // en el menú contextual. ?>
+              // Respuestas, Analítica y Compartir con estilo neutro unificado. ?>
         <div class="d-flex flex-wrap align-items-center gap-2 app-head-actions">
-            <a href="/forms/<?= (int) $form['id'] ?>/builder" class="btn btn-primary app-btn-primary"><i class="fa-solid fa-pen me-1"></i>Editar campos</a>
-            <a href="/forms/<?= (int) $form['id'] ?>/access" class="btn btn-outline-primary gf-ficha-sec-btn"><i class="fa-solid fa-users me-1"></i>Participantes</a>
+            <?php if ($canEdit): ?>
+                <a href="/forms/<?= (int) $form['id'] ?>/builder" class="btn btn-primary app-btn-primary"><i class="fa-solid fa-pen me-1"></i>Editar campos</a>
+                <a href="/forms/<?= (int) $form['id'] ?>/access" class="btn btn-outline-primary gf-ficha-sec-btn"><i class="fa-solid fa-users me-1"></i>Participantes</a>
+            <?php else: ?>
+                <a href="/forms/<?= (int) $form['id'] ?>/preview" target="_blank" rel="noopener" class="btn btn-outline-primary gf-ficha-sec-btn"><i class="fa-solid fa-eye me-1"></i>Vista previa</a>
+            <?php endif; ?>
             <a href="/forms/<?= (int) $form['id'] ?>/responses" class="btn btn-outline-primary gf-ficha-sec-btn"><i class="fa-solid fa-inbox me-1"></i>Respuestas</a>
             <a href="/forms/<?= (int) $form['id'] ?>/analytics" class="btn btn-outline-success gf-ficha-sec-btn"><i class="fa-solid fa-chart-column me-1"></i>Analítica</a>
+            <?php if ($canShare): ?>
+                <button type="button" class="btn btn-outline-secondary gf-ficha-sec-btn" data-bs-toggle="modal" data-bs-target="#shareFormModal">
+                    <i class="fa-solid fa-user-plus me-1" aria-hidden="true"></i>Compartir<span class="gf-share-count-badge<?= count($shares) > 0 ? '' : ' d-none' ?>" id="vfShareCountBadge"><?= count($shares) ?></span>
+                </button>
+            <?php endif; ?>
             <div class="dropdown app-dash-dd">
                 <button class="btn btn-outline-secondary app-dd-btn gf-ficha-dd-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más acciones">
                     <i class="fa-solid fa-ellipsis-vertical"></i>
@@ -68,6 +92,7 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                 <ul class="dropdown-menu dropdown-menu-end shadow border-0 app-dash-menu">
                     <li><a class="dropdown-item" href="/forms/<?= (int) $form['id'] ?>/print" target="_blank" rel="noopener"><i class="fa-solid fa-print me-2 text-muted"></i>Imprimir</a></li>
                     <li><a class="dropdown-item" href="/forms/<?= (int) $form['id'] ?>/export-structure.json"><i class="fa-solid fa-file-export me-2 text-muted"></i>Exportar estructura</a></li>
+                    <?php if ($canEdit): ?>
                     <li><hr class="dropdown-divider"></li>
                     <li>
                         <form method="post" action="/forms/<?= (int) $form['id'] ?>/duplicate" class="m-0">
@@ -75,6 +100,17 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                             <button type="submit" class="dropdown-item"><i class="fa-solid fa-clone me-2 text-muted"></i>Duplicar</button>
                         </form>
                     </li>
+                    <li>
+                        <button type="button" class="dropdown-item"
+                                data-vf-save-template
+                                data-form-id="<?= (int) $form['id'] ?>"
+                                data-form-title="<?= View::escape((string) $form['title']) ?>"
+                                data-form-desc="<?= View::escape((string) ($form['description'] ?? '')) ?>"
+                                data-bs-toggle="modal" data-bs-target="#saveTemplateModal">
+                            <i class="fa-solid fa-bookmark me-2 text-muted"></i>Guardar como plantilla
+                        </button>
+                    </li>
+                    <?php endif; ?>
                 </ul>
             </div>
         </div>
@@ -118,6 +154,7 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                         </div>
                     </form>
 
+                    <?php if ($canEdit): ?>
                     <div id="vfSlotActions">
                         <?= View::partial('dashboard/forms/_status_actions', [
                             'form'           => $form,
@@ -126,6 +163,75 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                             'canDelete'      => $canDelete ?? false,
                         ]) ?>
                     </div>
+                    <?php else: ?>
+                    <div class="alert alert-light border small text-muted mt-3 mb-0">
+                        <i class="fa-solid fa-eye me-1" aria-hidden="true"></i>Tienes acceso de <strong>solo lectura</strong> sobre este formulario. Puedes revisar su estructura, respuestas y analítica.
+                    </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <div class="card border-0 shadow-sm mb-4 gf-ficha-card">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center mb-3 gap-2">
+                        <div>
+                            <h2 class="h6 fw-bold mb-0 gf-ficha-card-title">Organización</h2>
+                            <p class="text-muted small mb-0 mt-1">Asigna una carpeta y etiquetas para encontrar este formulario más rápido.</p>
+                        </div>
+                    </div>
+                    <?php if ($canEdit): ?>
+                    <form method="post" action="/forms/<?= (int) $form['id'] ?>/organize" class="row g-3 align-items-end" data-vf-live-organize>
+                        <?= \App\Core\Csrf::field() ?>
+                        <div class="col-md-5">
+                            <label for="formFolderSelect" class="form-label gf-ficha-label">Carpeta</label>
+                            <select id="formFolderSelect" name="folder_id" class="form-select form-select-sm">
+                                <option value="">Sin carpeta</option>
+                                <?php foreach ($ownerFolders as $of): ?>
+                                    <option value="<?= (int) $of['id'] ?>"<?= (int) ($form['folder_id'] ?? 0) === (int) $of['id'] ? ' selected' : '' ?>>
+                                        <?= View::escape((string) $of['name']) ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-5">
+                            <label for="formTagsInput" class="form-label gf-ficha-label">Etiquetas</label>
+                            <input type="text" id="formTagsInput" name="tags" class="form-control form-control-sm"
+                                   list="ownerTagsDatalist"
+                                   value="<?= View::escape(implode(', ', $formTagNames)) ?>"
+                                   placeholder="Ej. RRHH, 2026, prioridad">
+                            <datalist id="ownerTagsDatalist">
+                                <?php foreach ($ownerTags as $ot): ?>
+                                    <option value="<?= View::escape((string) $ot['name']) ?>"></option>
+                                <?php endforeach; ?>
+                            </datalist>
+                        </div>
+                        <div class="col-md-auto">
+                            <button type="submit" class="btn btn-sm btn-outline-primary text-nowrap">
+                                <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Guardar
+                            </button>
+                        </div>
+                        <?php if ($ownerTags !== []): ?>
+                        <div class="col-12 pt-0">
+                            <div class="d-flex flex-wrap align-items-center gap-1 small text-muted">
+                                <span class="me-1">Etiquetas existentes:</span>
+                                <?php foreach (array_slice($ownerTags, 0, 12) as $ot): ?>
+                                    <button type="button" class="gf-tag-chip-btn" data-vf-add-tag="<?= View::escape((string) $ot['name']) ?>">+ #<?= View::escape((string) $ot['name']) ?></button>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                        <?php endif; ?>
+                    </form>
+                    <?php else: ?>
+                    <div class="d-flex flex-wrap align-items-center gap-2 small">
+                        <?php if ($formTagNames === []): ?>
+                            <span class="text-muted">Sin etiquetas asignadas.</span>
+                        <?php else: ?>
+                            <?php foreach ($formTagNames as $tn): ?>
+                                <span class="gf-tag-pill">#<?= View::escape($tn) ?></span>
+                            <?php endforeach; ?>
+                        <?php endif; ?>
+                    </div>
+                    <?php endif; ?>
                 </div>
             </div>
 
@@ -136,10 +242,12 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                             <h2 class="h6 fw-bold m-0 gf-ficha-card-title">Campos</h2>
                             <span class="gf-ficha-count-pill"><?= $vfQuestionCount ?> pregunta<?= $vfQuestionCount === 1 ? '' : 's' ?></span>
                         </div>
+                        <?php if ($canEdit): ?>
                         <a href="/forms/<?= (int) $form['id'] ?>/builder" class="gf-ficha-edit-link text-decoration-none">
                             <i class="fa-solid fa-pen" aria-hidden="true"></i>
                             <span>Editar</span>
                         </a>
+                        <?php endif; ?>
                     </div>
                     <?php if (empty($form['fields'])): ?>
                         <p class="text-muted small mb-0">Aún no hay campos. Ve al <a href="/forms/<?= (int) $form['id'] ?>/builder" class="gf-ficha-inline-link">constructor</a> para agregar preguntas.</p>
@@ -175,6 +283,47 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                             <?php endforeach; ?>
                         </ul>
                     <?php endif; ?>
+                </div>
+            </div>
+
+            <?php $changeLog = is_array($changeLog ?? null) ? $changeLog : []; ?>
+            <div class="card border-0 shadow-sm mb-4 gf-ficha-card">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <h2 class="h6 fw-bold m-0 gf-ficha-card-title">Historial de cambios</h2>
+                            <span class="gf-version-pill">v<?= (int) ($form['schema_version'] ?? 1) ?></span>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-link text-decoration-none gf-changelog-toggle p-0"
+                                data-bs-toggle="collapse" data-bs-target="#collapseChangeLog"
+                                aria-expanded="<?= $changeLog !== [] ? 'true' : 'false' ?>" aria-controls="collapseChangeLog">
+                            <span><?= $changeLog !== [] ? count($changeLog) . ' registro' . (count($changeLog) === 1 ? '' : 's') : 'Sin registros' ?></span>
+                            <i class="fa-solid fa-chevron-down ms-1 small" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                    <div class="collapse<?= $changeLog !== [] ? ' show' : '' ?> mt-3" id="collapseChangeLog">
+                        <?php if ($changeLog === []): ?>
+                            <p class="text-muted small mb-0">Aún no se han registrado cambios versionados en este formulario. Los cambios se registran cuando el formulario está publicado o tiene respuestas.</p>
+                        <?php else: ?>
+                            <ul class="list-unstyled mb-0 gf-changelog-list">
+                                <?php foreach ($changeLog as $entry): ?>
+                                    <li class="gf-changelog-item">
+                                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="gf-version-pill">v<?= (int) $entry['schema_version'] ?></span>
+                                                <span class="small fw-semibold"><?= View::escape((string) ($entry['user_name'] ?? 'Sistema')) ?></span>
+                                                <?php if ((int) ($entry['had_responses'] ?? 0) === 1): ?>
+                                                    <span class="gf-changelog-resp-pill">con respuestas</span>
+                                                <?php endif; ?>
+                                            </div>
+                                            <span class="text-muted small"><?= View::escape(View::relative((string) $entry['created_at'])) ?></span>
+                                        </div>
+                                        <p class="small text-muted mb-0"><?= View::escape((string) $entry['summary']) ?></p>
+                                    </li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
 
@@ -461,6 +610,7 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                         </fieldset>
                         </div>
 
+                        <?php if ($canEdit): ?>
                         <?php // El `.spinner-border.d-none` dentro del botón es el
                               // contrato con `app.js`: mientras el POST está en
                               // vuelo lo quita del `d-none`. ?>
@@ -468,6 +618,7 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
                             <i class="fa-solid fa-floppy-disk me-1"></i>Guardar ajustes
                             <span class="spinner-border spinner-border-sm d-none ms-1" role="status" aria-hidden="true"></span>
                         </button>
+                        <?php endif; ?>
                     </form>
                 </div>
             </div>
@@ -475,4 +626,69 @@ if (!empty($form['fields']) && is_array($form['fields'])) {
     </div>
 </div>
 </div>
+<?php if ($canShare): ?>
+<!-- Modal Compartir formulario -->
+<div class="modal fade" id="shareFormModal" tabindex="-1" aria-labelledby="shareFormModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0 pb-0">
+                <div>
+                    <h5 class="modal-title h6 fw-bold mb-0" id="shareFormModalLabel">Compartir «<?= View::escape((string) $form['title']) ?>»</h5>
+                    <p class="text-muted small mb-0 mt-1">Concede acceso de <strong>Editor</strong> o <strong>Lector</strong> a usuarios o grupos de roles sin ceder la propiedad ni el borrado.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body pt-3">
+                <form method="post" action="/forms/<?= (int) $form['id'] ?>/shares" class="gf-share-add-box mb-4" data-vf-live-share>
+                    <?= \App\Core\Csrf::field() ?>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3">
+                            <label for="shareTargetType" class="form-label small fw-semibold mb-1">Tipo</label>
+                            <select id="shareTargetType" name="target_type" class="form-select form-select-sm">
+                                <option value="user">Usuario</option>
+                                <option value="group">Grupo de roles</option>
+                            </select>
+                        </div>
+                        <div class="col-md-5" id="shareUserSelectWrap">
+                            <label for="shareUserId" class="form-label small fw-semibold mb-1">Usuario</label>
+                            <select id="shareUserId" name="target_id" class="form-select form-select-sm">
+                                <option value="">Selecciona un usuario…</option>
+                                <?php foreach ($shareableUsers as $su): ?>
+                                    <option value="<?= (int) $su['id'] ?>"><?= View::escape((string) $su['name']) ?> (<?= View::escape((string) $su['email']) ?>)</option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-5 d-none" id="shareGroupSelectWrap">
+                            <label for="shareGroupId" class="form-label small fw-semibold mb-1">Grupo de roles</label>
+                            <select id="shareGroupId" name="target_id" class="form-select form-select-sm" disabled>
+                                <option value="">Selecciona un grupo…</option>
+                                <?php foreach ($shareableGroups as $sg): ?>
+                                    <option value="<?= (int) $sg['id'] ?>"><?= View::escape((string) $sg['name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <label for="shareAccessLevel" class="form-label small fw-semibold mb-1">Nivel</label>
+                            <select id="shareAccessLevel" name="access_level" class="form-select form-select-sm">
+                                <option value="viewer">Lector</option>
+                                <option value="editor">Editor</option>
+                            </select>
+                        </div>
+                        <div class="col-md-2">
+                            <button type="submit" class="btn btn-sm btn-primary app-btn-primary w-100">
+                                <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Añadir
+                            </button>
+                        </div>
+                    </div>
+                </form>
+
+                <div id="vfShareListSlot">
+                    <?= View::partial('dashboard/forms/_share_modal_list', ['form' => $form, 'shares' => $shares]) ?>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+<?= View::partial('dashboard/forms/_save_template_modal', ['returnTo' => '/forms/' . (int) $form['id']]) ?>
 <script src="<?= View::asset('js/dashboard.js') ?>" defer></script>

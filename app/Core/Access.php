@@ -4,56 +4,86 @@ declare(strict_types=1);
 
 namespace App\Core;
 
+use App\Models\FormShare;
+
 /**
- * Acceso a formularios (RBAC, 2026-09-28).
+ * Política centralizada de acceso a formularios (RBAC + propiedad compartida).
  *
- * El acceso por OBJETO va en dos ejes ortogonales:
- *
- *  1. Alcance: cada usuario solo ve y opera sus formularios ("cada usuario
- *     solo ve sus formularios"); el permiso `forms.manage_all` abre el alcance
- *     a los formularios de cualquiera (lo tienen admin por defecto y los
- *     grupos a los que se les otorgue).
- *  2. Capacidad: dentro del alcance, qué puede hacer: editar, borrar, exportar.
- *     Se comprueba con `Auth::can()` sobre el permiso correspondiente.
- *
- * Estas comprobaciones sustituyen a los `canAccess`/`canEdit` que daban al rol
- * `editor` acceso global a todo formulario (decisión F5.2): con RBAC, `editor`
- * sigue siendo un rol con permisos (editar, no borrar) pero SOLO sobre sus
- * propios formularios, como el resto.
+ * Niveles:
+ *  - Propietario (`owner`) y `forms.manage_all` (admin): control total según sus
+ *    permisos (`forms.edit_own`, `forms.delete_own`, `forms.export_own`, etc.).
+ *  - Compartido como `editor` (usuario o grupo de roles): ver ficha, editar
+ *    estructura/ajustes, ver respuestas/analítica/padrón, exportar y duplicar;
+ *    NO puede eliminar/mover a papelera ni gestionar la compartición.
+ *  - Compartido como `viewer` (usuario o grupo de roles): solo lectura de ficha,
+ *    vista previa, respuestas, analítica y exportación; NO puede editar,
+ *    publicar, cerrar, gestionar padrón, eliminar ni compartir.
  */
 final class Access
 {
-    /** Ver un formulario: dueño (cualquiera de sus permisos) o alcance global. */
-    public static function canView(int $ownerId): bool
+    /** Nivel compartido efectivo del usuario actual sobre `$formId` (o null). */
+    public static function shareLevel(?int $formId): ?string
     {
-        return (int) Auth::id() === $ownerId || Auth::can('forms.manage_all');
+        if ($formId === null || $formId <= 0) {
+            return null;
+        }
+        $uid = Auth::id();
+        if ($uid === null || $uid <= 0) {
+            return null;
+        }
+        return FormShare::effectiveLevel($formId, $uid);
     }
 
-    /** Editar/configurar un formulario (builder, publish, close, settings). */
-    public static function canEdit(int $ownerId): bool
+    /** Ver un formulario: dueño, alcance global o compartido (viewer/editor). */
+    public static function canView(int $ownerId, ?int $formId = null): bool
     {
-        return self::ownWith($ownerId, 'forms.edit_own') || Auth::can('forms.manage_all');
+        if ((int) Auth::id() === $ownerId || Auth::can('forms.manage_all')) {
+            return true;
+        }
+        return self::shareLevel($formId) !== null;
     }
 
-    /** Eliminar un formulario. */
-    public static function canDelete(int $ownerId): bool
+    /** Editar/configurar un formulario (builder, publish, close, settings, padrón). */
+    public static function canEdit(int $ownerId, ?int $formId = null): bool
+    {
+        if (self::ownWith($ownerId, 'forms.edit_own') || Auth::can('forms.manage_all')) {
+            return true;
+        }
+        return self::shareLevel($formId) === FormShare::LEVEL_EDITOR;
+    }
+
+    /** Eliminar/mover a papelera un formulario: NUNCA concedido por compartición. */
+    public static function canDelete(int $ownerId, ?int $formId = null): bool
     {
         return self::ownWith($ownerId, 'forms.delete_own') || Auth::can('forms.manage_all');
     }
 
-    /** Exportar datos/estructura de un formulario. */
-    public static function canExport(int $ownerId): bool
+    /** Gestionar quién tiene acceso compartido: solo propietario o admin. */
+    public static function canShare(int $ownerId): bool
     {
-        return self::ownWith($ownerId, 'forms.export_own') || Auth::can('forms.manage_all');
+        return (int) Auth::id() === $ownerId || Auth::can('forms.manage_all');
+    }
+
+    /** Exportar datos/estructura de un formulario (dueño, admin o compartido). */
+    public static function canExport(int $ownerId, ?int $formId = null): bool
+    {
+        if (self::ownWith($ownerId, 'forms.export_own') || Auth::can('forms.manage_all')) {
+            return true;
+        }
+        return self::shareLevel($formId) !== null;
     }
 
     /**
-     * Leer el contenido de un formulario propio con un permiso concreto
-     * (`analytics.view_own`, `responses.view_own`, ...).
+     * Leer el contenido de un formulario con un permiso concreto
+     * (`analytics.view_own`, `responses.view_own`, `attachments.download_own`, ...),
+     * o si fue compartido (viewer/editor).
      */
-    public static function canReadOwn(int $ownerId, string $ownPermission): bool
+    public static function canReadOwn(int $ownerId, string $ownPermission, ?int $formId = null): bool
     {
-        return self::ownWith($ownerId, $ownPermission) || Auth::can('forms.manage_all');
+        if (self::ownWith($ownerId, $ownPermission) || Auth::can('forms.manage_all')) {
+            return true;
+        }
+        return self::shareLevel($formId) !== null;
     }
 
     private static function ownWith(int $ownerId, string $ownPermission): bool

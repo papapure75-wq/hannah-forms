@@ -22,7 +22,7 @@ class Form
      * submissions invalida la caché entera de dashboards. Incluso si la
      * invalidación fallara, el TTL (60 s) se comería el error: no propaga.
      */
-    private static function bumpDashboardCache(): void
+    public static function bumpDashboardCache(): void
     {
         try {
             Cache::forgetLike('dash:');
@@ -115,7 +115,7 @@ class Form
     public static function find(int $id, bool $withFields = true): ?array
     {
         $form = self::db()->fetch(
-            'SELECT f.*, u.name AS owner_name FROM forms f JOIN users u ON u.id = f.user_id WHERE f.id = :id',
+            'SELECT f.*, u.name AS owner_name FROM forms f JOIN users u ON u.id = f.user_id WHERE f.id = :id AND f.deleted_at IS NULL',
             ['id' => $id]
         );
         if ($form === null) {
@@ -125,10 +125,30 @@ class Form
         return $form;
     }
 
+    /**
+     * Busca un formulario que se encuentra en la papelera (`deleted_at IS NOT NULL`).
+     */
+    public static function findTrashed(int $id): ?array
+    {
+        $form = self::db()->fetch(
+            'SELECT f.*, u.name AS owner_name, du.name AS deleted_by_name
+             FROM forms f
+             JOIN users u ON u.id = f.user_id
+             LEFT JOIN users du ON du.id = f.deleted_by
+             WHERE f.id = :id AND f.deleted_at IS NOT NULL',
+            ['id' => $id]
+        );
+        if ($form === null) {
+            return null;
+        }
+        $form['original_slug'] = self::originalSlug((string) $form['slug']);
+        return $form;
+    }
+
     public static function findBySlug(string $slug): ?array
     {
         $form = self::db()->fetch(
-            'SELECT f.*, u.name AS owner_name FROM forms f JOIN users u ON u.id = f.user_id WHERE f.slug = :slug',
+            'SELECT f.*, u.name AS owner_name FROM forms f JOIN users u ON u.id = f.user_id WHERE f.slug = :slug AND f.deleted_at IS NULL',
             ['slug' => $slug]
         );
         if ($form === null) {
@@ -212,8 +232,21 @@ class Form
     public static function counts(int $userId, bool $scopeAll): array
     {
         $db = self::db();
-        $where = $scopeAll ? '' : ' WHERE f.user_id = :user_id';
-        $params = $scopeAll ? [] : ['user_id' => $userId];
+        if ($scopeAll) {
+            $activeCond = '';
+            $activeParams = [];
+            $trashCond = '';
+            $trashParams = [];
+        } else {
+            $activeCond = ' AND (f.user_id = :u_own OR EXISTS ('
+                . 'SELECT 1 FROM form_shares fs WHERE fs.form_id = f.id AND ('
+                . 'fs.user_id = :u_sh1 OR fs.group_id IN ('
+                . 'SELECT rgu.group_id FROM role_group_users rgu WHERE rgu.user_id = :u_sh2'
+                . '))))';
+            $activeParams = ['u_own' => $userId, 'u_sh1' => $userId, 'u_sh2' => $userId];
+            $trashCond = ' AND f.user_id = :user_id';
+            $trashParams = ['user_id' => $userId];
+        }
 
         $row = $db->fetch(
             "SELECT COUNT(*) AS total,
@@ -222,23 +255,30 @@ class Form
                     COALESCE(SUM(f.status = 'published'), 0) AS published,
                     COALESCE(SUM(f.status = 'closed'), 0) AS closed,
                     COALESCE(SUM(f.status = 'approved'), 0) AS approved
-             FROM forms f$where",
-            $params
+             FROM forms f
+             WHERE f.deleted_at IS NULL$activeCond",
+            $activeParams
         ) ?? [];
 
         // COUNT por estado y no COUNT con WHERE: seis escaneos del índice
         // `idx_forms_user_status` para sacar una fila.
-        $stats = ['submissions' => 0];
+        $stats = ['submissions' => 0, 'trashed' => 0];
         foreach (self::STATUS as $estado) {
             $stats[$estado] = (int) ($row[$estado] ?? 0);
         }
         $stats['total'] = (int) ($row['total'] ?? 0);
 
         $row = $db->fetch(
-            'SELECT COUNT(*) AS c FROM submissions s JOIN forms f ON f.id = s.form_id' . ($scopeAll ? '' : ' WHERE f.user_id = :user_id'),
-            $params
+            'SELECT COUNT(*) AS c FROM submissions s JOIN forms f ON f.id = s.form_id WHERE f.deleted_at IS NULL' . $activeCond,
+            $activeParams
         );
         $stats['submissions'] = (int) ($row['c'] ?? 0);
+
+        $trashRow = $db->fetch(
+            'SELECT COUNT(*) AS c FROM forms f WHERE f.deleted_at IS NOT NULL' . $trashCond,
+            $trashParams
+        );
+        $stats['trashed'] = (int) ($trashRow['c'] ?? 0);
 
         return $stats;
     }
@@ -246,12 +286,45 @@ class Form
     /** El WHERE del listado, con los filtros ya validados. */
     private static function whereListado(int $userId, bool $scopeAll, array $filtros): array
     {
-        $where = '';
+        $where = ' AND f.deleted_at IS NULL';
         $params = [];
 
-        if (!$scopeAll) {
+        $propiedad = (string) ($filtros['propiedad'] ?? '');
+        if ($propiedad === 'mine') {
             $where .= ' AND f.user_id = :user_id';
             $params['user_id'] = $userId;
+        } elseif ($propiedad === 'shared') {
+            $where .= ' AND f.user_id <> :sh_excl AND EXISTS ('
+                . 'SELECT 1 FROM form_shares fs WHERE fs.form_id = f.id AND ('
+                . 'fs.user_id = :sh_u1 OR fs.group_id IN ('
+                . 'SELECT rgu.group_id FROM role_group_users rgu WHERE rgu.user_id = :sh_u2'
+                . ')))';
+            $params['sh_excl'] = $userId;
+            $params['sh_u1'] = $userId;
+            $params['sh_u2'] = $userId;
+        } elseif (!$scopeAll) {
+            $where .= ' AND (f.user_id = :user_id OR EXISTS ('
+                . 'SELECT 1 FROM form_shares fs WHERE fs.form_id = f.id AND ('
+                . 'fs.user_id = :sh_u1 OR fs.group_id IN ('
+                . 'SELECT rgu.group_id FROM role_group_users rgu WHERE rgu.user_id = :sh_u2'
+                . '))))';
+            $params['user_id'] = $userId;
+            $params['sh_u1'] = $userId;
+            $params['sh_u2'] = $userId;
+        }
+
+        $carpeta = (string) ($filtros['carpeta'] ?? '');
+        if ($carpeta === 'none') {
+            $where .= ' AND f.folder_id IS NULL';
+        } elseif (ctype_digit($carpeta) && (int) $carpeta > 0) {
+            $where .= ' AND f.folder_id = :folder_id';
+            $params['folder_id'] = (int) $carpeta;
+        }
+
+        $etiqueta = (string) ($filtros['etiqueta'] ?? '');
+        if (ctype_digit($etiqueta) && (int) $etiqueta > 0) {
+            $where .= ' AND EXISTS (SELECT 1 FROM form_tag_pivot ftp WHERE ftp.form_id = f.id AND ftp.tag_id = :tag_id)';
+            $params['tag_id'] = (int) $etiqueta;
         }
 
         $q = trim((string) ($filtros['q'] ?? ''));
@@ -326,10 +399,12 @@ class Form
 
         return $db->fetchAll(
             "SELECT f.*, u.name AS owner_name,
+                    ff.name AS folder_name, ff.color AS folder_color,
                     COALESCE(sc.c, 0) AS submissions_count,
                     COALESCE(sc.last_at, '') AS last_submission_at
              FROM forms f
              JOIN users u ON u.id = f.user_id
+             LEFT JOIN form_folders ff ON ff.id = f.folder_id
              LEFT JOIN (
                 SELECT s.form_id, COUNT(*) AS c, MAX(s.finished_at) AS last_at
                 FROM submissions s
@@ -370,6 +445,187 @@ class Form
         self::bumpDashboardCache();
     }
 
+    /**
+     * Página de formularios en la papelera (`deleted_at IS NOT NULL`), con su
+     * conteo de respuestas preservadas y datos de eliminación.
+     */
+    public static function trashedPage(int $userId, bool $scopeAll, array $filtros = [], int $page = 1, ?int $porPagina = null): array
+    {
+        $db = self::db();
+        $porPagina = max(1, min(60, $porPagina ?? self::POR_PAGINA));
+        $page = max(1, $page);
+
+        $where = ' AND f.deleted_at IS NOT NULL';
+        $params = [];
+        if (!$scopeAll) {
+            $where .= ' AND f.user_id = :user_id';
+            $params['user_id'] = $userId;
+        }
+
+        $q = trim((string) ($filtros['q'] ?? ''));
+        if ($q !== '') {
+            $where .= ' AND CONCAT(f.title, " ", COALESCE(f.description, "")) LIKE :q';
+            $params['q'] = '%' . addcslashes($q, '%_\\') . '%';
+        }
+
+        $row = $db->fetch("SELECT COUNT(*) AS c FROM forms f WHERE 1 = 1$where", $params);
+        $total = (int) ($row['c'] ?? 0);
+        $pages = max(1, (int) ceil($total / $porPagina));
+        $page = min($page, $pages);
+
+        $ids = $db->fetchAll(
+            "SELECT f.id FROM forms f WHERE 1 = 1$where ORDER BY f.deleted_at DESC, f.id DESC LIMIT $porPagina OFFSET " . (($page - 1) * $porPagina),
+            $params
+        );
+        $ids = array_map(static fn (array $r): int => (int) $r['id'], $ids);
+
+        if ($ids === []) {
+            return [
+                'items'    => [],
+                'total'    => $total,
+                'page'     => $page,
+                'pages'    => $pages,
+                'per_page' => $porPagina,
+            ];
+        }
+
+        $phCount = implode(', ', array_map(static fn (int $id, int $i): string => ':c' . $i, $ids, array_keys($ids)));
+        $phWhere = implode(', ', array_map(static fn (int $id, int $i): string => ':w' . $i, $ids, array_keys($ids)));
+        $rowParams = [];
+        foreach ($ids as $i => $id) {
+            $rowParams['c' . $i] = $id;
+            $rowParams['w' . $i] = $id;
+        }
+
+        $items = $db->fetchAll(
+            "SELECT f.*, u.name AS owner_name, du.name AS deleted_by_name,
+                    COALESCE(sc.c, 0) AS submissions_count,
+                    COALESCE(sc.last_at, '') AS last_submission_at
+             FROM forms f
+             JOIN users u ON u.id = f.user_id
+             LEFT JOIN users du ON du.id = f.deleted_by
+             LEFT JOIN (
+                SELECT s.form_id, COUNT(*) AS c, MAX(s.finished_at) AS last_at
+                FROM submissions s
+                WHERE s.form_id IN ($phCount)
+                GROUP BY s.form_id
+             ) sc ON sc.form_id = f.id
+             WHERE f.id IN ($phWhere)
+             ORDER BY f.deleted_at DESC, f.id DESC",
+            $rowParams
+        );
+
+        foreach ($items as &$item) {
+            $item['original_slug'] = self::originalSlug((string) ($item['slug'] ?? ''));
+        }
+        unset($item);
+
+        return [
+            'items'    => $items,
+            'total'    => $total,
+            'page'     => $page,
+            'pages'    => $pages,
+            'per_page' => $porPagina,
+        ];
+    }
+
+    /**
+     * IDs de formularios en papelera propiedad exclusiva de `$userId` (para
+     * «Vaciar papelera» sin tocar formularios ajenos).
+     *
+     * @return array<int, int>
+     */
+    public static function trashedIdsForUser(int $userId): array
+    {
+        $rows = self::db()->fetchAll(
+            'SELECT id FROM forms WHERE user_id = :uid AND deleted_at IS NOT NULL ORDER BY id ASC',
+            ['uid' => $userId]
+        );
+        return array_map(static fn (array $r): int => (int) $r['id'], $rows);
+    }
+
+    /**
+     * Recupera el slug original quitando el prefijo interno de papelera
+     * (`__trash_{id}__`) si está presente.
+     */
+    public static function originalSlug(string $slug): string
+    {
+        return (string) preg_replace('/^__trash_\d+__/', '', $slug);
+    }
+
+    /**
+     * Mueve un formulario activo a la papelera (soft delete).
+     *
+     * Libera el slug original prefijándolo con `__trash_{id}__` para que otro
+     * formulario pueda reutilizar la URL pública mientras este permanece en la
+     * papelera; al restaurar se intenta recuperar el slug original y, si hubo
+     * colisión, se genera uno único (`<slug>-restaurado`).
+     */
+    public static function softDelete(int $id, ?int $deletedBy = null): bool
+    {
+        $db = self::db();
+        $row = $db->fetch('SELECT id, slug FROM forms WHERE id = :id AND deleted_at IS NULL', ['id' => $id]);
+        if ($row === null) {
+            return false;
+        }
+
+        $origSlug = self::originalSlug((string) $row['slug']);
+        $trashSlug = mb_substr('__trash_' . $id . '__' . $origSlug, 0, 190);
+
+        $db->execute(
+            'UPDATE forms SET deleted_at = UTC_TIMESTAMP(), deleted_by = :by, slug = :slug WHERE id = :id AND deleted_at IS NULL',
+            ['id' => $id, 'by' => $deletedBy, 'slug' => $trashSlug]
+        );
+        self::bumpDashboardCache();
+        return true;
+    }
+
+    /**
+     * Restaura un formulario de la papelera.
+     *
+     * @return array{id:int,slug:string,original_slug:string,slug_changed:bool}|null
+     */
+    public static function restore(int $id): ?array
+    {
+        $db = self::db();
+        $row = $db->fetch('SELECT id, slug FROM forms WHERE id = :id AND deleted_at IS NOT NULL', ['id' => $id]);
+        if ($row === null) {
+            return null;
+        }
+
+        $originalSlug = self::originalSlug((string) $row['slug']);
+        if ($originalSlug === '') {
+            $originalSlug = 'form-' . $id;
+        }
+
+        $newSlug = $originalSlug;
+        $slugChanged = false;
+
+        if (self::slugInUse($newSlug, $id)) {
+            $slugChanged = true;
+            $base = mb_substr($originalSlug, 0, 175) . '-restaurado';
+            $candidate = $base;
+            $i = 2;
+            while (self::slugInUse($candidate, $id)) {
+                $candidate = mb_substr($base, 0, 180) . '-' . $i++;
+            }
+            $newSlug = $candidate;
+        }
+
+        $db->execute(
+            'UPDATE forms SET deleted_at = NULL, deleted_by = NULL, slug = :slug, updated_at = NOW() WHERE id = :id AND deleted_at IS NOT NULL',
+            ['id' => $id, 'slug' => $newSlug]
+        );
+        self::bumpDashboardCache();
+
+        return [
+            'id'            => $id,
+            'slug'          => $newSlug,
+            'original_slug' => $originalSlug,
+            'slug_changed'  => $slugChanged,
+        ];
+    }
+
     public static function delete(int $id): void
     {
         self::db()->execute('DELETE FROM forms WHERE id = :id', ['id' => $id]);
@@ -384,72 +640,7 @@ class Form
      */
     public static function duplicate(int $id): int
     {
-        $form = self::find($id);
-        if ($form === null) {
-            throw new \RuntimeException('Formulario no encontrado para duplicar.');
-        }
-
-        $baseTitle = trim((string) $form['title']);
-        $suffix = ' (copia)';
-        $copyTitle = mb_substr($baseTitle, 0, 190 - mb_strlen($suffix)) . $suffix;
-        $slug = self::uniqueSlug($copyTitle);
-
-        $db = self::db();
-        // F1.2: el duplicado es 1+N escrituras (el form + un INSERT por campo), y
-        // sin transacción un fallo en el campo N dejaba un `forms` en `draft` con
-        // N-1 campos, el slug ya consumido y un 500 sin rastro en el dashboard.
-        $db->beginTransaction();
-        try {
-            $db->execute(
-                'INSERT INTO forms (user_id, title, description, slug, status, settings)
-                 VALUES (:user_id, :title, :description, :slug, :status, :settings)',
-                [
-                    'user_id'     => (int) $form['user_id'],
-                    'title'       => $copyTitle,
-                    'description' => (string) ($form['description'] ?? ''),
-                    'slug'        => $slug,
-                    'status'      => 'draft',
-                    // La copia sale normalizada: `settingsFrom()` devuelve
-                    // siempre un JSON DECLARATIVO válido (defaults si la fila
-                    // original tiene NULL/vacío), y la columna tiene CHECK de
-                    // JSON_VALID — copiar el string crudo reventaba con 4025
-                    // al duplicar un form que nunca guardó settings.
-                    'settings'    => json_encode(self::settingsFrom($form), JSON_UNESCAPED_UNICODE),
-                ]
-            );
-            $newId = (int) $db->lastInsertId();
-
-            $idMap = [];
-            foreach ($form['fields'] as $field) {
-                $parentId = $field['parent_id'] !== null ? ($idMap[$field['parent_id']] ?? null) : null;
-                $idMap[(int) $field['id']] = Field::create(
-                    $newId,
-                    (string) $field['type'],
-                    (string) $field['label'],
-                    (string) $field['placeholder'],
-                    (string) $field['help_text'],
-                    (bool) $field['is_required'],
-                    (array) ($field['options'] ?? []),
-                    (array) ($field['validations'] ?? []),
-                    (int) $field['position'],
-                    $parentId,
-                    is_array($field['logic']) && $field['logic'] !== [] ? $field['logic'] : null,
-                    // F1: la marca de PII se copia con el campo. Omitirla
-                    // desmascararía en silencio la copia: el dueño ve un
-                    // formulario "igual" pero que filtra IP, user-agent y
-                    // respuestas personales a todo el que tenga acceso a él.
-                    (int) ($field['is_pii'] ?? 0) === 1
-                );
-            }
-
-            $db->commit();
-        } catch (\Throwable $e) {
-            $db->rollBack();
-            throw $e;
-        }
-
-        self::bumpDashboardCache();
-        return $newId;
+        return \App\Services\FormCloneService::clone($id, null, null);
     }
 
     /**
@@ -477,6 +668,32 @@ class Form
     {
         self::db()->execute('UPDATE forms SET status = :status WHERE id = :id', ['id' => $id, 'status' => $status]);
         self::bumpDashboardCache();
+    }
+
+    /** Asigna o quita (`null`) la carpeta de un formulario. */
+    public static function setFolder(int $id, ?int $folderId): void
+    {
+        self::db()->execute(
+            'UPDATE forms SET folder_id = :fid WHERE id = :id',
+            ['id' => $id, 'fid' => ($folderId !== null && $folderId > 0) ? $folderId : null]
+        );
+        self::bumpDashboardCache();
+    }
+
+    /**
+     * Incrementa la versión de estructura (`schema_version`) y registra la
+     * marca UTC de actualización (`schema_updated_at`).
+     */
+    public static function bumpSchemaVersion(int $id): int
+    {
+        $db = self::db();
+        $db->execute(
+            'UPDATE forms SET schema_version = schema_version + 1, schema_updated_at = UTC_TIMESTAMP() WHERE id = :id',
+            ['id' => $id]
+        );
+        $row = $db->fetch('SELECT schema_version FROM forms WHERE id = :id', ['id' => $id]);
+        self::bumpDashboardCache();
+        return (int) ($row['schema_version'] ?? 1);
     }
 
     // ---- F3: revisión/aprobación ----
@@ -607,7 +824,7 @@ class Form
                     u.name AS owner_name, u.email AS owner_email
              FROM forms f
              JOIN users u ON u.id = f.user_id
-             WHERE f.status = 'in_review'
+             WHERE f.status = 'in_review' AND f.deleted_at IS NULL
              ORDER BY f.review_requested_at IS NULL, f.review_requested_at ASC, f.id ASC"
         );
     }

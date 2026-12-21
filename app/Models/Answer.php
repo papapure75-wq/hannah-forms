@@ -533,7 +533,7 @@ class Answer
              INNER JOIN submissions s ON s.id = a.submission_id
              INNER JOIN forms f ON f.id = s.form_id
              INNER JOIN fields fl ON fl.id = a.field_id
-             WHERE a.id = :id',
+             WHERE a.id = :id AND f.deleted_at IS NULL',
             ['id' => $answerId]
         );
         return $row === null ? null : $row;

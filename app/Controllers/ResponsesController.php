@@ -35,7 +35,7 @@ class ResponsesController
             Response::notFound();
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!$this->canAccess((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -95,7 +95,7 @@ class ResponsesController
             Response::notFound();
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!$this->canAccess((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -149,7 +149,7 @@ class ResponsesController
             Response::notFound();
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!Access::canEdit((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -221,7 +221,7 @@ class ResponsesController
             Response::notFound();
             return;
         }
-        if (!$this->canAccess((int) $form['user_id'])) {
+        if (!$this->canAccess((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return;
         }
@@ -288,9 +288,9 @@ class ResponsesController
         }
     }
 
-    private function canAccess(int $ownerId): bool
+    private function canAccess(int $ownerId, ?int $formId = null): bool
     {
-        return Access::canReadOwn($ownerId, 'responses.view_own');
+        return Access::canReadOwn($ownerId, 'responses.view_own', $formId);
     }
 
     /**

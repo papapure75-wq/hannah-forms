@@ -446,7 +446,7 @@ class AccessController
             Response::redirect('/login');
             return null;
         }
-        if (!Access::canEdit((int) $form['user_id'], (int) $user['id'])) {
+        if (!Access::canEdit((int) $form['user_id'], (int) $form['id'])) {
             SecurityLog::record('authz.denied', $action . ' acceso /forms/' . $id);
             Response::forbidden();
             return null;

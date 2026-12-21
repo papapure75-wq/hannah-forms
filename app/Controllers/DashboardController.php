@@ -43,7 +43,11 @@ class DashboardController
         // doce tarjetas de la página y se ocultarían todas. Sin JS el mismo
         // formulario GET con las cuatro cosas dentro.
         $filtros = self::filtrosDeUrl();
-        $listado = Form::page((int) $user['id'], $scopeAll, $filtros, max(1, (int) Request::query('page', '1')));
+        $inTrash = $filtros['estado'] === 'trash';
+        $pageNum = max(1, (int) Request::query('page', '1'));
+        $listado = $inTrash
+            ? Form::trashedPage((int) $user['id'], $scopeAll, $filtros, $pageNum)
+            : Form::page((int) $user['id'], $scopeAll, $filtros, $pageNum);
 
         // Las cuentas de las tarjetas son del alcance entero y no dependen de la
         // página ni de los filtros, así que van cacheadas aparte: son el agregado
@@ -60,6 +64,13 @@ class DashboardController
             return Form::counts((int) $user['id'], $scopeAll);
         });
 
+        $ownTrashCount = $inTrash ? count(Form::trashedIdsForUser((int) $user['id'])) : 0;
+        $pageFormIds = array_map(static fn (array $f): int => (int) ($f['id'] ?? 0), $listado['items']);
+        $folders = \App\Models\FormFolder::forOwner((int) $user['id']);
+        $tags = \App\Models\FormTag::forOwner((int) $user['id']);
+        $tagsByForm = $inTrash ? [] : \App\Models\FormTag::forForms($pageFormIds);
+        $sharesByForm = $inTrash ? [] : \App\Models\FormShare::effectiveLevelsForForms($pageFormIds, (int) $user['id']);
+
         // F3 — Solo quien puede aprobar ve los botones de acción; el aviso
         // de «hay N esperando» lo ve cualquiera con formularios en alcance,
         // porque también tiene que saber por qué uno no aparece publicado.
@@ -69,16 +80,23 @@ class DashboardController
             'forms' => $listado['items'],
             'listado' => $listado,
             'filtros' => $filtros,
+            'inTrash' => $inTrash,
+            'ownTrashCount' => $ownTrashCount,
+            'folders' => $folders,
+            'tags' => $tags,
+            'tagsByForm' => $tagsByForm,
+            'sharesByForm' => $sharesByForm,
             'stats' => $stats,
             'canReview' => Auth::can('forms.review'),
             // V5 — Serie de actividad para el sparkline de cada tarjeta (días
             // locales, consulta única para todos los forms de la página).
-            'activity' => Submission::activityByForms(array_map(
-                static fn (array $f): int => (int) ($f['id'] ?? 0),
-                $listado['items']
-            )),
+            'activity' => $inTrash ? ['forms' => [], 'max' => 0] : Submission::activityByForms($pageFormIds),
             // P9 — Plantillas de arranque (database/templates) para el modal.
             'templates' => \App\Services\TemplateService::list(),
+            // Plantillas propias (personales del usuario + globales de la instancia).
+            'userTemplates' => \App\Models\FormTemplate::listForUser((int) $user['id'], Auth::can('admin.access')),
+            'canCreate' => Auth::can('forms.create'),
+            'canGlobalTemplate' => Auth::can('admin.access'),
             // La tarjeta «en blanco» es una entrada más: la vista la pinta con
             // el mismo nombre/descripción que el servidor usa al crear.
             'blank' => \App\Services\TemplateService::blank(),
@@ -95,11 +113,22 @@ class DashboardController
     {
         $estado = (string) Request::query('estado', '');
         $orden = (string) Request::query('orden', '');
+        $propiedad = (string) Request::query('propiedad', '');
+        $carpeta = (string) Request::query('carpeta', '');
+        $etiqueta = (string) Request::query('etiqueta', '');
+
+        $estadoValido = ($estado === 'trash' || in_array($estado, Form::STATUS, true)) ? $estado : '';
+        $propValida = in_array($propiedad, ['mine', 'shared'], true) ? $propiedad : '';
+        $carpetaValida = ($carpeta === 'none' || (ctype_digit($carpeta) && (int) $carpeta > 0)) ? $carpeta : '';
+        $etiquetaValida = (ctype_digit($etiqueta) && (int) $etiqueta > 0) ? $etiqueta : '';
 
         return [
-            'q'      => (string) Request::query('q', ''),
-            'estado' => in_array($estado, Form::STATUS, true) ? $estado : '',
-            'orden'  => in_array($orden, Form::ORDENES, true) ? $orden : 'updated',
+            'q'         => (string) Request::query('q', ''),
+            'estado'    => $estadoValido,
+            'orden'     => in_array($orden, Form::ORDENES, true) ? $orden : 'updated',
+            'propiedad' => $propValida,
+            'carpeta'   => $carpetaValida,
+            'etiqueta'  => $etiquetaValida,
         ];
     }
 }

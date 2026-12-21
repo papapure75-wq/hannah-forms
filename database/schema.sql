@@ -49,6 +49,18 @@ CREATE TABLE IF NOT EXISTS password_resets (
     CONSTRAINT fk_password_resets_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Carpetas de formularios (migración 0026)
+CREATE TABLE IF NOT EXISTS form_folders (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    owner_id   INT UNSIGNED NOT NULL,
+    name       VARCHAR(80) NOT NULL,
+    color      VARCHAR(20) NOT NULL DEFAULT 'slate',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_form_folders_owner_name (owner_id, name),
+    CONSTRAINT fk_form_folders_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- Forms
 CREATE TABLE IF NOT EXISTS forms (
     id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
@@ -74,8 +86,50 @@ CREATE TABLE IF NOT EXISTS forms (
     -- añade después de updated_at).
     builder_draft LONGTEXT DEFAULT NULL COMMENT 'Payload JSON de la estructura en edición; NULL = sin cambios sin guardar',
     builder_draft_at DATETIME DEFAULT NULL COMMENT 'Instante UTC del último autosave al borrador',
+    deleted_at  DATETIME NULL DEFAULT NULL COMMENT 'Instante UTC en que se movió a la papelera; NULL = activo',
+    deleted_by  INT UNSIGNED NULL DEFAULT NULL COMMENT 'Usuario que movió el formulario a la papelera',
+    schema_version INT UNSIGNED NOT NULL DEFAULT 1 COMMENT 'Versión incremental de la estructura del formulario',
+    schema_updated_at DATETIME NULL DEFAULT NULL COMMENT 'Instante UTC del último cambio de estructura versionado',
+    folder_id   INT UNSIGNED NULL DEFAULT NULL COMMENT 'Carpeta del propietario a la que pertenece el formulario',
+    KEY idx_forms_deleted_at (deleted_at),
+    KEY idx_forms_folder_id (folder_id),
     CONSTRAINT fk_forms_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-    CONSTRAINT fk_forms_reviewed_by FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL
+    CONSTRAINT fk_forms_reviewed_by FOREIGN KEY (reviewed_by) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT fk_forms_deleted_by FOREIGN KEY (deleted_by) REFERENCES users(id) ON DELETE SET NULL,
+    CONSTRAINT fk_forms_folder FOREIGN KEY (folder_id) REFERENCES form_folders(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
+-- Etiquetas de formularios (migración 0026)
+CREATE TABLE IF NOT EXISTS form_tags (
+    id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    owner_id   INT UNSIGNED NOT NULL,
+    name       VARCHAR(50) NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_form_tags_owner_name (owner_id, name),
+    CONSTRAINT fk_form_tags_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS form_tag_pivot (
+    form_id INT UNSIGNED NOT NULL,
+    tag_id  INT UNSIGNED NOT NULL,
+    PRIMARY KEY (form_id, tag_id),
+    KEY idx_ftp_tag (tag_id),
+    CONSTRAINT fk_ftp_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
+    CONSTRAINT fk_ftp_tag  FOREIGN KEY (tag_id)  REFERENCES form_tags(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Trazabilidad ligera de cambios de estructura (migración 0025)
+CREATE TABLE IF NOT EXISTS form_change_log (
+    id             INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    form_id        INT UNSIGNED NOT NULL,
+    user_id        INT UNSIGNED NULL DEFAULT NULL,
+    schema_version INT UNSIGNED NOT NULL,
+    summary        VARCHAR(500) NOT NULL,
+    had_responses  TINYINT(1) NOT NULL DEFAULT 0,
+    created_at     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_form_change_log_form_created (form_id, created_at, id),
+    CONSTRAINT fk_form_change_log_form FOREIGN KEY (form_id) REFERENCES forms(id) ON DELETE CASCADE,
+    CONSTRAINT fk_form_change_log_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- Historial completo de revisión (migración 0022). `forms.review_*` se conserva
@@ -350,6 +404,29 @@ CREATE TABLE IF NOT EXISTS role_group_users (
     CONSTRAINT fk_rgu_user  FOREIGN KEY (user_id)  REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- Propiedad compartida de formularios por usuario o grupo de roles (migración 0026)
+CREATE TABLE IF NOT EXISTS form_shares (
+    id           INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    form_id      INT UNSIGNED NOT NULL,
+    user_id      INT UNSIGNED NULL DEFAULT NULL,
+    group_id     INT UNSIGNED NULL DEFAULT NULL,
+    access_level ENUM('viewer','editor') NOT NULL DEFAULT 'viewer',
+    shared_by    INT UNSIGNED NULL DEFAULT NULL,
+    created_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_form_shares_form_user (form_id, user_id),
+    UNIQUE KEY uq_form_shares_form_group (form_id, group_id),
+    KEY idx_form_shares_user (user_id),
+    KEY idx_form_shares_group (group_id),
+    CONSTRAINT chk_form_shares_target CHECK (
+        (user_id IS NOT NULL AND group_id IS NULL)
+        OR (user_id IS NULL AND group_id IS NOT NULL)
+    ),
+    CONSTRAINT fk_form_shares_form  FOREIGN KEY (form_id)   REFERENCES forms(id) ON DELETE CASCADE,
+    CONSTRAINT fk_form_shares_user  FOREIGN KEY (user_id)   REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT fk_form_shares_group FOREIGN KEY (group_id)  REFERENCES role_groups(id) ON DELETE CASCADE,
+    CONSTRAINT fk_form_shares_by    FOREIGN KEY (shared_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
 -- ===========================================================================
 -- Log de eventos de seguridad (migración 0005)
 -- ===========================================================================
@@ -392,4 +469,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key_name   VARCHAR(64) NOT NULL PRIMARY KEY COMMENT 'Clave del ajuste (p. ej. registration_enabled)',
     value      TEXT DEFAULT NULL COMMENT 'Valor guardado; NULL = usa el valor por defecto',
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Cuándo se escribió por última vez'
+) ENGINE=InnoDB;
+
+-- ===========================================================================
+-- Plantillas reutilizables de formularios (migración 0023)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS form_templates (
+    id              INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    owner_id        INT UNSIGNED NOT NULL,
+    scope           ENUM('personal','global') NOT NULL DEFAULT 'personal',
+    name            VARCHAR(190) NOT NULL,
+    description     TEXT DEFAULT NULL,
+    category        VARCHAR(80) DEFAULT NULL,
+    icon            VARCHAR(60) DEFAULT NULL,
+    schema_json     LONGTEXT NOT NULL,
+    questions_count INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_form_templates_owner FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE,
+    KEY idx_form_templates_owner_scope (owner_id, scope),
+    KEY idx_form_templates_scope_name (scope, name)
 ) ENGINE=InnoDB;

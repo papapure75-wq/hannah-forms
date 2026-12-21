@@ -752,7 +752,136 @@
         });
     })();
 
+    /* ---------- Guardar como plantilla y eliminar plantilla propia ---------- */
+    document.addEventListener('click', (e) => {
+        const saveBtn = e.target.closest('[data-vf-save-template]');
+        if (saveBtn) {
+            const form = document.getElementById('saveTemplateForm');
+            const nameInput = document.getElementById('saveTplName');
+            const descInput = document.getElementById('saveTplDesc');
+            const personalRadio = document.getElementById('saveTplScopePersonal');
+            const formId = saveBtn.getAttribute('data-form-id') || '';
+            if (form && formId !== '') {
+                form.setAttribute('action', '/forms/' + encodeURIComponent(formId) + '/save-template');
+            }
+            if (nameInput) {
+                nameInput.value = saveBtn.getAttribute('data-form-title') || '';
+            }
+            if (descInput) {
+                descInput.value = saveBtn.getAttribute('data-form-desc') || '';
+            }
+            if (personalRadio) {
+                personalRadio.checked = true;
+            }
+            return;
+        }
+
+        const addTagBtn = e.target.closest('[data-vf-add-tag]');
+        if (addTagBtn) {
+            e.preventDefault();
+            const tagName = (addTagBtn.getAttribute('data-vf-add-tag') || '').trim();
+            const input = document.getElementById('formTagsInput');
+            if (!input || tagName === '') {
+                return;
+            }
+            const existing = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+            const exists = existing.some((t) => t.toLowerCase() === tagName.toLowerCase());
+            if (!exists) {
+                existing.push(tagName);
+                input.value = existing.join(', ');
+            }
+            input.focus();
+            return;
+        }
+
+        const delBtn = e.target.closest('[data-vf-delete-template]');
+        if (delBtn) {
+            e.preventDefault();
+            e.stopPropagation();
+            const delForm = document.getElementById('deleteTemplateForm');
+            const action = delBtn.getAttribute('data-vf-delete-template') || '';
+            const tplName = delBtn.getAttribute('data-vf-template-name') || 'esta plantilla';
+            if (!delForm || action === '') {
+                return;
+            }
+            delForm.setAttribute('action', action);
+            delForm.setAttribute(
+                'data-confirm',
+                '¿Eliminar la plantilla «' + tplName + '»? Los formularios ya creados a partir de ella no se verán afectados.'
+            );
+            const triggerSubmit = () => {
+                if (delForm.requestSubmit) {
+                    delForm.requestSubmit();
+                } else {
+                    delForm.submit();
+                }
+            };
+            const galleryModal = document.getElementById('newFormModal');
+            if (galleryModal && window.bootstrap) {
+                const inst = bootstrap.Modal.getInstance(galleryModal);
+                if (inst) {
+                    galleryModal.addEventListener('hidden.bs.modal', triggerSubmit, { once: true });
+                    inst.hide();
+                    return;
+                }
+            }
+            triggerSubmit();
+        }
+    });
+
+    function initOrgAndShareControls() {
+        const searchForm = document.querySelector('[data-vf-dash-search]');
+        document.querySelectorAll('[data-vf-dash-filter]').forEach((sel) => {
+            sel.addEventListener('change', () => {
+                if (!searchForm) return;
+                const key = sel.getAttribute('data-vf-dash-filter');
+                if (!key) return;
+                let hidden = searchForm.querySelector('input[name="' + key + '"]');
+                if (!hidden) {
+                    hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = key;
+                    searchForm.appendChild(hidden);
+                }
+                hidden.value = sel.value;
+                if (searchForm.requestSubmit) {
+                    searchForm.requestSubmit();
+                } else {
+                    searchForm.submit();
+                }
+            });
+        });
+
+        const targetType = document.getElementById('shareTargetType');
+        const userWrap = document.getElementById('shareUserSelectWrap');
+        const groupWrap = document.getElementById('shareGroupSelectWrap');
+        const userSel = document.getElementById('shareUserId');
+        const groupSel = document.getElementById('shareGroupId');
+        if (targetType && userWrap && groupWrap && userSel && groupSel) {
+            const syncTarget = () => {
+                const isGroup = targetType.value === 'group';
+                userWrap.classList.toggle('d-none', isGroup);
+                groupWrap.classList.toggle('d-none', !isGroup);
+                userSel.disabled = isGroup;
+                groupSel.disabled = !isGroup;
+            };
+            targetType.addEventListener('change', syncTarget);
+            syncTarget();
+        }
+    }
+
     function iniciar() {
+        const confirmModal = document.getElementById('vfConfirm');
+        ['saveTemplateModal', 'manageFoldersModal', 'shareFormModal'].forEach((mid) => {
+            const m = document.getElementById(mid);
+            if (!m) return;
+            if (confirmModal && confirmModal.parentElement === document.body) {
+                document.body.insertBefore(m, confirmModal);
+            } else if (m.parentElement !== document.body) {
+                document.body.appendChild(m);
+            }
+        });
+        initOrgAndShareControls();
         moverFormulariosInline();
         document.addEventListener('vf:slots', moverFormulariosInline);
         initAccionesDeFila('userActionsModal', 'data-vf-user', 'rowactions-');
@@ -769,4 +898,323 @@
     } else {
         iniciar();
     }
+})();
+
+/* =====================================================================
+ * Acciones en vivo (AJAX con mejora progresiva) en /dashboard y /forms/{id}
+ * Usa `window.vfRequest` y `window.vfToast` (theme-gf.js).
+ * Corre después de `app.js`, por lo que `data-confirm` ya fue confirmado
+ * si `e.defaultPrevented` es falso.
+ * ===================================================================== */
+(function () {
+    'use strict';
+
+    function formatNumber(n) {
+        try {
+            return Number(n || 0).toLocaleString('en-US');
+        } catch (e) {
+            return String(n || 0);
+        }
+    }
+
+    function updateDashboardStats(stats) {
+        if (!stats || typeof stats !== 'object') {
+            return;
+        }
+        ['total', 'published', 'draft', 'submissions'].forEach(function (key) {
+            if (stats[key] === undefined) return;
+            document.querySelectorAll('[data-vf-stat="' + key + '"]').forEach(function (el) {
+                el.textContent = formatNumber(stats[key]);
+            });
+        });
+        if (stats.trashed !== undefined) {
+            var badge = document.getElementById('dashTrashBadge');
+            if (badge) {
+                var count = Number(stats.trashed || 0);
+                badge.textContent = String(count);
+                badge.classList.toggle('d-none', count <= 0);
+            }
+        }
+    }
+
+    function syncFolderDropdown(folders) {
+        var sel = document.getElementById('dashFolder');
+        if (!sel || !Array.isArray(folders)) return;
+        var currentVal = sel.value;
+        sel.innerHTML = '';
+        var optAll = document.createElement('option');
+        optAll.value = '';
+        optAll.textContent = 'Todas las carpetas';
+        sel.appendChild(optAll);
+
+        var optNone = document.createElement('option');
+        optNone.value = 'none';
+        optNone.textContent = 'Sin carpeta';
+        sel.appendChild(optNone);
+
+        var foundCurrent = currentVal === '' || currentVal === 'none';
+        folders.forEach(function (fld) {
+            var opt = document.createElement('option');
+            opt.value = String(fld.id);
+            opt.textContent = String(fld.name || '') + ' (' + Number(fld.forms_count || 0) + ')';
+            if (opt.value === currentVal) {
+                foundCurrent = true;
+            }
+            sel.appendChild(opt);
+        });
+        sel.value = foundCurrent ? currentVal : '';
+    }
+
+    function bindGalleryTemplateRadios() {
+        var modal = document.getElementById('newFormModal');
+        if (!modal) return;
+        var cards = Array.prototype.slice.call(modal.querySelectorAll('.app-tpl-card'));
+        var inputs = Array.prototype.slice.call(modal.querySelectorAll('input[name="template"]'));
+        var apply = function () {
+            cards.forEach(function (card) {
+                var r = card.querySelector('input[name="template"]');
+                card.classList.toggle('app-tpl-checked', !!(r && r.checked));
+            });
+        };
+        inputs.forEach(function (r) {
+            if (r.getAttribute('data-vf-tpl-bound') === '1') return;
+            r.setAttribute('data-vf-tpl-bound', '1');
+            r.addEventListener('change', apply);
+        });
+        apply();
+    }
+
+    function showGridEmptyState(gridEl, isTrash) {
+        if (!gridEl) return;
+        var remaining = gridEl.querySelectorAll('[data-vf-form-card], [data-vf-trash-card]').length;
+        if (remaining > 0) return;
+
+        var wrap = document.createElement('div');
+        wrap.id = 'dashNoResults';
+        var card = document.createElement('div');
+        card.className = 'card border-0 shadow-sm';
+        var body = document.createElement('div');
+        body.className = 'card-body text-center py-5';
+
+        var iconWrap = document.createElement('div');
+        iconWrap.className = 'app-empty-icon mb-3';
+        var icon = document.createElement('i');
+        icon.className = isTrash ? 'fa-solid fa-trash-can' : 'fa-solid fa-clipboard-list';
+        iconWrap.appendChild(icon);
+
+        var h4 = document.createElement('h4');
+        h4.className = 'h6 fw-bold';
+        h4.textContent = isTrash ? 'La papelera está vacía' : 'No hay formularios en esta vista';
+
+        var p = document.createElement('p');
+        p.className = 'text-muted small mb-3';
+        p.textContent = isTrash
+            ? 'Los formularios que elimines aparecerán aquí para que puedas restaurarlos o borrarlos de forma definitiva.'
+            : 'Puedes crear un formulario nuevo o revisar los filtros y la Papelera.';
+
+        var backLink = document.createElement('a');
+        backLink.href = '/dashboard';
+        backLink.className = 'btn btn-sm btn-outline-secondary';
+        backLink.textContent = isTrash ? 'Volver a mis formularios' : 'Ver todos los formularios';
+
+        body.appendChild(iconWrap);
+        body.appendChild(h4);
+        body.appendChild(p);
+        body.appendChild(backLink);
+        card.appendChild(body);
+        wrap.appendChild(card);
+
+        gridEl.replaceWith(wrap);
+    }
+
+    function removeCardAnimated(cardEl, gridEl, isTrash) {
+        if (!cardEl) return;
+        cardEl.classList.add('gf-card-leaving');
+        setTimeout(function () {
+            if (cardEl.parentNode) {
+                cardEl.parentNode.removeChild(cardEl);
+            }
+            showGridEmptyState(gridEl, isTrash);
+        }, 220);
+    }
+
+    document.addEventListener('submit', function (e) {
+        if (e.defaultPrevented) {
+            return;
+        }
+        var form = e.target;
+        if (!form || form.nodeName !== 'FORM' || typeof window.vfRequest !== 'function') {
+            return;
+        }
+
+        var dashMode = form.getAttribute('data-vf-dash-live');
+        var isShare = form.hasAttribute('data-vf-live-share');
+        var isOrganize = form.hasAttribute('data-vf-live-organize');
+        var isSaveTpl = form.hasAttribute('data-vf-live-save-template');
+        var isDelTpl = form.hasAttribute('data-vf-live-delete-template');
+
+        if (!dashMode && !isShare && !isOrganize && !isSaveTpl && !isDelTpl) {
+            return;
+        }
+
+        e.preventDefault();
+        var btn = e.submitter || form.querySelector('[type="submit"]');
+
+        window.vfRequest(form.getAttribute('action') || window.location.pathname, {
+            form: form,
+            button: btn
+        }).then(function (res) {
+            var json = res.json || {};
+            var data = json.data || {};
+            if (!res.ok) {
+                window.vfToast(json.message || json.error || 'No se pudo completar la acción.', 'danger');
+                return;
+            }
+
+            // 1. Dashboard: mover a papelera
+            if (dashMode === 'trash') {
+                var card = form.closest('[data-vf-form-card]');
+                var grid = document.querySelector('[data-vf-forms-grid="active"]');
+                removeCardAnimated(card, grid, false);
+                updateDashboardStats(data.stats);
+                window.vfToast(json.message || 'Formulario movido a la papelera.', 'success');
+                return;
+            }
+
+            // 2. Dashboard Papelera: restaurar / eliminar definitivo
+            if (dashMode === 'restore' || dashMode === 'purge') {
+                var trashCard = form.closest('[data-vf-trash-card]');
+                var trashGrid = document.querySelector('[data-vf-forms-grid="trash"]');
+                removeCardAnimated(trashCard, trashGrid, true);
+                updateDashboardStats(data.stats);
+                if (Number(data.own_trash_count || 0) <= 0) {
+                    var emptyBtnForm = document.getElementById('btnEmptyTrashForm');
+                    if (emptyBtnForm) emptyBtnForm.remove();
+                }
+                window.vfToast(json.message || 'Acción completada.', 'success');
+                return;
+            }
+
+            // 3. Dashboard Papelera: vaciar papelera
+            if (dashMode === 'empty-trash') {
+                var tGrid = document.querySelector('[data-vf-forms-grid="trash"]');
+                if (tGrid && Array.isArray(data.purged_ids)) {
+                    data.purged_ids.forEach(function (fid) {
+                        var el = tGrid.querySelector('[data-vf-trash-card="' + String(fid) + '"]');
+                        if (el && el.parentNode) el.parentNode.removeChild(el);
+                    });
+                    showGridEmptyState(tGrid, true);
+                }
+                var emptyForm = document.getElementById('btnEmptyTrashForm');
+                if (emptyForm) emptyForm.remove();
+                updateDashboardStats(data.stats);
+                window.vfToast(json.message || 'Papelera vaciada.', 'success');
+                return;
+            }
+
+            // 4. Dashboard: duplicar formulario
+            if (dashMode === 'duplicate') {
+                updateDashboardStats(data.stats);
+                var activeGrid = document.querySelector('[data-vf-forms-grid="active"]');
+                if (activeGrid && data.card_html) {
+                    var tmp = document.createElement('div');
+                    tmp.innerHTML = data.card_html;
+                    var newCard = tmp.firstElementChild;
+                    if (newCard) {
+                        newCard.classList.add('gf-card-entering');
+                        activeGrid.insertBefore(newCard, activeGrid.firstChild);
+                    }
+                }
+                window.vfToast(json.message || 'Formulario duplicado.', 'success', {
+                    actionLabel: data.url ? 'Abrir formulario' : '',
+                    actionHref: data.url || ''
+                });
+                return;
+            }
+
+            // 5. Dashboard: CRUD de carpetas en modal
+            if (dashMode === 'folder') {
+                var listHost = document.getElementById('vfFoldersModalList');
+                if (listHost && typeof data.modal_list_html === 'string') {
+                    listHost.innerHTML = data.modal_list_html;
+                }
+                if (Array.isArray(data.folders)) {
+                    syncFolderDropdown(data.folders);
+                }
+                if (form.classList.contains('gf-folder-create-form')) {
+                    form.reset();
+                }
+                window.vfToast(json.message || 'Carpetas actualizadas.', 'success');
+                return;
+            }
+
+            // 6. Guardar como plantilla propia
+            if (isSaveTpl) {
+                var saveModalEl = document.getElementById('saveTemplateModal');
+                if (saveModalEl && window.bootstrap) {
+                    var saveInst = bootstrap.Modal.getInstance(saveModalEl);
+                    if (saveInst) saveInst.hide();
+                }
+                var minePane = document.getElementById('tplTabMine');
+                if (minePane && typeof data.templates_html === 'string') {
+                    minePane.innerHTML = data.templates_html;
+                    bindGalleryTemplateRadios();
+                }
+                var mineCount = document.getElementById('tplMineCountBadge');
+                if (mineCount && data.count !== undefined) {
+                    mineCount.textContent = String(data.count);
+                }
+                window.vfToast(json.message || 'Plantilla guardada.', 'success');
+                return;
+            }
+
+            // 7. Eliminar plantilla propia
+            if (isDelTpl) {
+                var pane = document.getElementById('tplTabMine');
+                if (pane && typeof data.templates_html === 'string') {
+                    pane.innerHTML = data.templates_html;
+                    bindGalleryTemplateRadios();
+                }
+                var countBadge = document.getElementById('tplMineCountBadge');
+                if (countBadge && data.count !== undefined) {
+                    countBadge.textContent = String(data.count);
+                }
+                window.vfToast(json.message || 'Plantilla eliminada.', 'success');
+                return;
+            }
+
+            // 8. Ficha /forms/{id}: Organización (carpeta + etiquetas)
+            if (isOrganize) {
+                var tagsInput = document.getElementById('formTagsInput');
+                if (tagsInput && Array.isArray(data.tags)) {
+                    tagsInput.value = data.tags.join(', ');
+                }
+                window.vfToast(json.message || 'Organización actualizada.', 'success');
+                return;
+            }
+
+            // 9. Ficha /forms/{id}: Modal Compartir (añadir, cambiar nivel, revocar)
+            if (isShare) {
+                var shareHost = document.getElementById('vfShareListSlot');
+                if (shareHost && typeof data.list_html === 'string') {
+                    shareHost.innerHTML = data.list_html;
+                }
+                var shareBadge = document.getElementById('vfShareCountBadge');
+                if (shareBadge && data.count !== undefined) {
+                    var cnt = Number(data.count || 0);
+                    shareBadge.textContent = String(cnt);
+                    shareBadge.classList.toggle('d-none', cnt <= 0);
+                }
+                if (form.classList.contains('gf-share-add-box')) {
+                    var uSel = document.getElementById('shareUserId');
+                    var gSel = document.getElementById('shareGroupId');
+                    if (uSel) uSel.value = '';
+                    if (gSel) gSel.value = '';
+                }
+                window.vfToast(json.message || 'Accesos actualizados.', 'success');
+            }
+        }).catch(function () {
+            window.vfToast('Error de conexión. Intenta de nuevo.', 'danger');
+        });
+    });
 })();

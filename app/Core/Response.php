@@ -86,7 +86,7 @@ class Response
      */
     public static function wantsJson(): bool
     {
-        return strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
+        return Request::wantsJson();
     }
 
     public static function json(array $data, int $status = 200): void

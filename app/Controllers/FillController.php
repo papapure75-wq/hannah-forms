@@ -180,9 +180,10 @@ class FillController
             return;
         }
 
-        $canEdit = Access::canEdit((int) $form['user_id']);
+        $canEdit = Access::canEdit((int) $form['user_id'], (int) $form['id']);
+        $canView = Access::canView((int) $form['user_id'], (int) $form['id']);
         $puedeRevisar = Auth::can('forms.review') && $form['status'] === 'in_review';
-        if (!$canEdit && !$puedeRevisar) {
+        if (!$canView && !$puedeRevisar) {
             Response::forbidden();
             return;
         }
@@ -231,9 +232,10 @@ class FillController
             return;
         }
 
-        $canEdit = Access::canEdit((int) $form['user_id']);
+        $canEdit = Access::canEdit((int) $form['user_id'], (int) $form['id']);
+        $canView = Access::canView((int) $form['user_id'], (int) $form['id']);
         $puedeRevisar = Auth::can('forms.review') && $form['status'] === 'in_review';
-        if (!$canEdit && !$puedeRevisar) {
+        if (!$canView && !$puedeRevisar) {
             Response::forbidden();
             return;
         }

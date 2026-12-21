@@ -37,7 +37,7 @@ class AttachmentController
             return;
         }
 
-        if (!$this->canAccess((int) $row['user_id'])) {
+        if (!$this->canAccess((int) $row['user_id'], (int) $row['form_id'])) {
             Response::forbidden();
             return;
         }
@@ -117,9 +117,9 @@ class AttachmentController
         }
     }
 
-    private function canAccess(int $ownerId): bool
+    private function canAccess(int $ownerId, ?int $formId = null): bool
     {
-        return Access::canReadOwn($ownerId, 'attachments.download_own');
+        return Access::canReadOwn($ownerId, 'attachments.download_own', $formId);
     }
 
     /** Fallback ASCII para clientes HTTP viejos que no soportan filename*. */

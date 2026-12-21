@@ -2,6 +2,10 @@
 use App\Core\View;
 use App\Services\FormSettings;
 $formFields = json_encode($fields, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+$liveFieldsJson = json_encode($liveFields ?? $fields, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+$responsesCount = (int) ($responsesCount ?? 0);
+$schemaVersion = (int) ($form['schema_version'] ?? 1);
+$isGuardedForm = ($form['status'] ?? '') === 'published' || $responsesCount > 0;
 $settingsRaw = json_decode((string) ($form['settings'] ?? ''), true);
 $formSettings = FormSettings::normalize(is_array($settingsRaw) ? $settingsRaw : []);
 $formSettingsJson = json_encode($formSettings, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
@@ -55,6 +59,29 @@ $fieldTypes = [
             <button class="btn btn-success app-btn-primary" type="button" id="btnSaveStructure"><i class="fa-solid fa-floppy-disk me-1"></i>Guardar</button>
         </div>
     </div>
+
+    <?php if ($isGuardedForm): ?>
+    <div class="gf-builder-guard-banner d-flex flex-wrap align-items-center justify-content-between gap-2 mb-4" role="status" id="builderIntegrityBanner">
+        <div class="d-flex align-items-start gap-2">
+            <i class="fa-solid fa-shield-halved mt-1 gf-builder-guard-icon" aria-hidden="true"></i>
+            <div class="small">
+                <?php if ($responsesCount > 0): ?>
+                    <strong>Este formulario ya tiene <?= number_format($responsesCount) ?> respuesta<?= $responsesCount === 1 ? '' : 's' ?> registrada<?= $responsesCount === 1 ? '' : 's' ?>.</strong>
+                    Evita borrar preguntas, cambiar su tipo o eliminar opciones para no afectar la analítica histórica.
+                <?php else: ?>
+                    <strong>Este formulario está publicado (v<?= $schemaVersion ?>).</strong>
+                    Los cambios estructurales se registrarán en el historial de versiones.
+                <?php endif; ?>
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-2 ms-auto">
+            <span class="gf-builder-pending-badge d-none" id="builderPendingConfirmBadge">
+                <i class="fa-solid fa-triangle-exclamation me-1" aria-hidden="true"></i>Cambios pendientes de confirmar
+            </span>
+            <span class="gf-version-pill" id="builderVersionBadge">v<?= $schemaVersion ?></span>
+        </div>
+    </div>
+    <?php endif; ?>
 
     <div class="row g-4 builder-layout">
         <!-- Lienzo -->
@@ -497,10 +524,44 @@ $brandColor = \App\Core\Brand::withUser($ownerId, static fn (): string => \App\C
     </div>
 </div>
 
+<!-- Modal de confirmación de cambios destructivos (formularios con respuestas) -->
+<div class="modal fade" id="breakingChangesModal" tabindex="-1" aria-hidden="true" aria-labelledby="breakingChangesTitle">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0 pb-0">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="gf-breaking-icon"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i></span>
+                    <h5 class="modal-title h6 fw-bold mb-0" id="breakingChangesTitle">Confirmar cambios destructivos</h5>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body pt-3">
+                <p class="small text-muted mb-3">
+                    Este formulario ya tiene <strong><?= number_format($responsesCount) ?> respuesta<?= $responsesCount === 1 ? '' : 's' ?></strong>.
+                    Los siguientes cambios pueden eliminar datos asociados o alterar la analítica histórica:
+                </p>
+                <ul class="gf-breaking-list list-unstyled mb-3" id="breakingChangesList"></ul>
+                <p class="small text-muted mb-0">
+                    Si solo necesitas añadir preguntas nuevas o corregir textos, puedes cancelar y mantener intactas las preguntas existentes.
+                </p>
+            </div>
+            <div class="modal-footer border-0 pt-1">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancelar</button>
+                <button type="button" class="btn btn-sm btn-danger" id="btnConfirmBreakingSave">
+                    <i class="fa-solid fa-check me-1" aria-hidden="true"></i>Confirmar y guardar de todas formas
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div id="builderApp"
      data-form-id="<?= (int) $form['id'] ?>"
      data-slug="<?= View::escape($form['slug']) ?>"
      data-fields="<?= View::escape($formFields) ?>"
+     data-live-fields="<?= View::escape($liveFieldsJson) ?>"
+     data-responses-count="<?= $responsesCount ?>"
+     data-schema-version="<?= $schemaVersion ?>"
      data-settings="<?= View::escape($formSettingsJson) ?>"
      data-upload-limits="<?= View::escape($uploadLimits) ?>"
      data-csrf="<?= View::escape(\App\Core\Csrf::token()) ?>"

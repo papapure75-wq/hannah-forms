@@ -96,7 +96,7 @@ class ReviewController
     private static function destino(int $id): string
     {
         $form = Form::find($id, false);
-        if ($form !== null && \App\Core\Access::canEdit((int) $form['user_id'])) {
+        if ($form !== null && \App\Core\Access::canEdit((int) $form['user_id'], (int) $form['id'])) {
             return '/forms/' . $id;
         }
 
@@ -252,7 +252,7 @@ class ReviewController
             Response::redirect('/login');
             return null;
         }
-        if (!\App\Core\Access::canEdit((int) $form['user_id'])) {
+        if (!\App\Core\Access::canEdit((int) $form['user_id'], (int) $form['id'])) {
             Response::forbidden();
             return null;
         }

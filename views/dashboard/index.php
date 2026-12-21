@@ -76,10 +76,10 @@ $relativeTs = static function (string $timestamp): string {
 
     <?php
     $cards = [
-        ['label' => 'Formularios', 'value' => $stats['total'], 'icon' => 'fa-list-check', 'color' => 'primary'],
-        ['label' => 'Publicados', 'value' => $stats['published'] ?? 0, 'icon' => 'fa-globe', 'color' => 'success'],
-        ['label' => 'Borradores', 'value' => $stats['draft'] ?? 0, 'icon' => 'fa-pen', 'color' => 'warning'],
-        ['label' => 'Respuestas', 'value' => $stats['submissions'], 'icon' => 'fa-file-lines', 'color' => 'info'],
+        ['key' => 'total',       'label' => 'Formularios', 'value' => $stats['total'],          'icon' => 'fa-list-check', 'color' => 'primary'],
+        ['key' => 'published',   'label' => 'Publicados',  'value' => $stats['published'] ?? 0, 'icon' => 'fa-globe',      'color' => 'success'],
+        ['key' => 'draft',       'label' => 'Borradores',  'value' => $stats['draft'] ?? 0,     'icon' => 'fa-pen',        'color' => 'warning'],
+        ['key' => 'submissions', 'label' => 'Respuestas',  'value' => $stats['submissions'],    'icon' => 'fa-file-lines', 'color' => 'info'],
     ];
     ?>
     <div class="row g-3 mb-4">
@@ -91,7 +91,7 @@ $relativeTs = static function (string $timestamp): string {
                         <i class="fa-solid <?= $card['icon'] ?>"></i>
                     </div>
                     <div>
-                        <div class="app-stat-value"><?= number_format((int) $card['value']) ?></div>
+                        <div data-vf-stat="<?= $card['key'] ?>" class="app-stat-value"><?= number_format((int) $card['value']) ?></div>
                         <div class="app-stat-label text-muted small"><?= View::escape($card['label']) ?></div>
                     </div>
                 </div>
@@ -100,14 +100,32 @@ $relativeTs = static function (string $timestamp): string {
         <?php endforeach; ?>
     </div>
 
+    <?php
+    $inTrash = (bool) ($inTrash ?? false);
+    $trashCount = (int) ($stats['trashed'] ?? 0);
+    $ownTrashCount = (int) ($ownTrashCount ?? 0);
+    ?>
     <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 gap-2">
-        <h3 class="h6 fw-semibold mb-0 gf-dash-section-title">Formularios recientes</h3>
+        <h3 class="h6 fw-semibold mb-0 gf-dash-section-title">
+            <?= $inTrash ? 'Papelera de formularios' : 'Formularios recientes' ?>
+        </h3>
+        <?php if ($inTrash && $ownTrashCount > 0): ?>
+            <form method="post" action="/forms/trash/empty" class="m-0" id="btnEmptyTrashForm"
+                  data-vf-dash-live="empty-trash"
+                  data-confirm="¿Vaciar tu papelera? Se eliminarán definitivamente tus formularios en papelera junto con todas sus respuestas y archivos adjuntos. Esta acción no se puede deshacer."
+                  data-confirm-ok="Vaciar papelera">
+                <?= \App\Core\Csrf::field() ?>
+                <button type="submit" class="btn btn-sm gf-btn-danger-ghost">
+                    <i class="fa-solid fa-trash-can me-1"></i>Vaciar papelera
+                </button>
+            </form>
+        <?php endif; ?>
     </div>
 
     <?php // F3 — Aviso permanente de que hay algo en revisión. Va fuera de las
           // tarjetas de conteo a propósito: los 4 tiles llenan la fila y meter un
           // quinto solo cuando aplica deja una rejilla coja según el estado. ?>
-    <?php if (($stats['in_review'] ?? 0) > 0): ?>
+    <?php if (!$inTrash && ($stats['in_review'] ?? 0) > 0): ?>
         <div class="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2 px-3 small app-share-hint" role="alert">
             <i class="fa-solid fa-hourglass-half"></i>
             <span><?= (int) $stats['in_review'] ?> formulario<?= (int) $stats['in_review'] === 1 ? '' : 's' ?> en revisión: no se sirve al público hasta que se apruebe.</span>
@@ -117,14 +135,18 @@ $relativeTs = static function (string $timestamp): string {
         </div>
     <?php endif; ?>
 
+    <?php if ($inTrash): ?>
+        <div class="gf-trash-banner d-flex flex-wrap align-items-center gap-2 mb-3 small" role="status">
+            <i class="fa-solid fa-trash-arrow-up"></i>
+            <span>Los formularios en la papelera no son accesibles al público y conservan sus respuestas intactas hasta que los elimines definitivamente.</span>
+        </div>
+    <?php endif; ?>
+
     <?php // M2 — Los DOS vacíos se distinguen por las CUENTAS del alcance, no
           // por `empty($forms)`: un filtro que no casa con nada también deja la
-          // página sin filas, y con el criterio viejo eso caía en el «aún no
-          // tienes formularios», con su botón de crear el primero, que es
-          // mentira cuando hay catorce. `$listado['total']` no vale para
-          // distinguirlos porque viene filtrado: con el filtro puesto es 0 en
-          // los dos casos. ?>
-    <?php if ((int) $stats['total'] === 0): ?>
+          // página sin filas. Si solo hay formularios en papelera, mostramos la
+          // barra igualmente para que se pueda abrir la pestaña Papelera. ?>
+    <?php if ((int) $stats['total'] === 0 && $trashCount === 0 && !$inTrash): ?>
         <div class="card border-0 shadow-sm">
             <div class="card-body text-center py-5">
                 <div class="app-empty-icon mb-3"><i class="fa-solid fa-clipboard-list"></i></div>
@@ -138,16 +160,15 @@ $relativeTs = static function (string $timestamp): string {
     <?php else: ?>
         <?php // M2 — La barra de búsqueda/filtro/orden es un formulario GET de verdad:
           // los tres viajan en la URL (`?q=…&estado=…&orden=…`) y el servidor
-          // pinta solo la página que toca. Antes era todo de cliente sobre el
-          // listado entero, y eso con el `LIMIT` en SQL solo habría roto la
-          // pantalla. Los botones de estado son enlaces porque el estado que
-          // está puesto tiene que ser un estado de la URL, no un `active` que
-          // solo existe en memoria. ?>
+          // pinta solo la página que toca. ?>
     <?php $filtroQs = static function (array $cambios) use ($filtros): string {
         $qs = array_filter([
-            'q'      => $filtros['q'] !== '' ? $filtros['q'] : null,
-            'estado' => $filtros['estado'] !== '' ? $filtros['estado'] : null,
-            'orden'  => $filtros['orden'] !== 'updated' ? $filtros['orden'] : null,
+            'q'         => $filtros['q'] !== '' ? $filtros['q'] : null,
+            'estado'    => $filtros['estado'] !== '' ? $filtros['estado'] : null,
+            'orden'     => $filtros['orden'] !== 'updated' ? $filtros['orden'] : null,
+            'propiedad' => ($filtros['propiedad'] ?? '') !== '' ? $filtros['propiedad'] : null,
+            'carpeta'   => ($filtros['carpeta'] ?? '') !== '' ? $filtros['carpeta'] : null,
+            'etiqueta'  => ($filtros['etiqueta'] ?? '') !== '' ? $filtros['etiqueta'] : null,
         ], static fn ($v): bool => $v !== null);
         foreach ($cambios as $k => $v) {
             if ($v === '' || $v === null) {
@@ -157,36 +178,47 @@ $relativeTs = static function (string $timestamp): string {
             }
         }
         return $qs === [] ? '' : '?' . http_build_query($qs);
-    }; ?>
-        <form method="get" action="/dashboard" class="gf-dash-toolbar d-flex flex-wrap align-items-center gap-2 mb-4" data-vf-dash-search>
-            <?php // El filtro que se está aplicando viaja escondido: el
-                  // buscador conserva el estado y el enlace de estado conserva
-                  // lo escrito. Sin esto, filtrar borraba la búsqueda. ?>
+    };
+    $folders = is_array($folders ?? null) ? $folders : [];
+    $tags = is_array($tags ?? null) ? $tags : [];
+    $tagsByForm = is_array($tagsByForm ?? null) ? $tagsByForm : [];
+    $sharesByForm = is_array($sharesByForm ?? null) ? $sharesByForm : [];
+    $propiedadActual = (string) ($filtros['propiedad'] ?? '');
+    $carpetaActual = (string) ($filtros['carpeta'] ?? '');
+    $etiquetaActual = (string) ($filtros['etiqueta'] ?? '');
+    ?>
+        <form method="get" action="/dashboard" class="gf-dash-toolbar d-flex flex-wrap align-items-center gap-2 mb-3" data-vf-dash-search>
             <input type="hidden" name="estado" value="<?= View::escape($filtros['estado']) ?>">
             <input type="hidden" name="orden" value="<?= View::escape($filtros['orden']) ?>">
+            <input type="hidden" name="propiedad" value="<?= View::escape($propiedadActual) ?>">
+            <input type="hidden" name="carpeta" value="<?= View::escape($carpetaActual) ?>">
+            <input type="hidden" name="etiqueta" value="<?= View::escape($etiquetaActual) ?>">
             <div class="input-group input-group-sm app-dash-search">
                 <span class="input-group-text app-dash-search-icon"><i class="fa-solid fa-magnifying-glass"></i></span>
-                <input type="search" id="dashSearch" name="q" value="<?= View::escape($filtros['q']) ?>" class="form-control form-control-sm" placeholder="Buscar por título o descripción…" aria-label="Buscar formulario">
+                <input type="search" id="dashSearch" name="q" value="<?= View::escape($filtros['q']) ?>" class="form-control form-control-sm" placeholder="<?= $inTrash ? 'Buscar en la papelera…' : 'Buscar por título o descripción…' ?>" aria-label="Buscar formulario">
             </div>
             <div class="btn-group btn-group-sm app-dash-filters" id="dashFilters" role="group" aria-label="Filtrar por estado">
                 <?php foreach ([
                     'all'       => 'Todos',
                     'published' => 'Publicados',
                     'draft'     => 'Borradores',
-                    // F3 — Su propio filtro: un formulario en revisión NO es un borrador
-                    // y filtrarlo con los borradores lo escondería de quien tiene
-                    // la tarea de aprobarlo.
                     'in_review' => 'En revisión',
-                    // F3 — Aprobado y sin publicar: un estado con acción pendiente
-                    // (publicar) que no es ni borrador ni publicado.
                     'approved'  => 'Aprobados',
                     'closed'    => 'Cerrados',
-                ] as $clave => $texto): ?>
-                    <a class="btn btn-outline-secondary<?= $filtros['estado'] === $clave ? ' active' : '' ?>"
+                ] as $clave => $texto):
+                    $isActive = $clave === 'all' ? ($filtros['estado'] === '') : ($filtros['estado'] === $clave);
+                ?>
+                    <a class="btn btn-outline-secondary<?= $isActive ? ' active' : '' ?>"
                        href="/dashboard<?= $filtroQs(['estado' => $clave === 'all' ? '' : $clave, 'page' => null]) ?>"
-                       <?= $filtros['estado'] === $clave ? 'aria-current="true"' : '' ?>><?= $texto ?></a>
+                       <?= $isActive ? 'aria-current="true"' : '' ?>><?= $texto ?></a>
                 <?php endforeach; ?>
+                <a class="btn btn-outline-secondary gf-dash-trash-tab<?= $inTrash ? ' active' : '' ?>"
+                   href="/dashboard<?= $filtroQs(['estado' => 'trash', 'propiedad' => null, 'carpeta' => null, 'etiqueta' => null, 'page' => null]) ?>"
+                   <?= $inTrash ? 'aria-current="true"' : '' ?>>
+                    <i class="fa-solid fa-trash-can me-1"></i>Papelera<span class="gf-trash-count-badge<?= $trashCount > 0 ? '' : ' d-none' ?>" id="dashTrashBadge"><?= $trashCount ?></span>
+                </a>
             </div>
+            <?php if (!$inTrash): ?>
             <select id="dashSort" name="orden" class="form-select form-select-sm app-dash-sort" aria-label="Ordenar">
                 <?php foreach ([
                     'updated'  => 'Más recientes',
@@ -197,171 +229,141 @@ $relativeTs = static function (string $timestamp): string {
                     <option value="<?= $clave ?>"<?= $filtros['orden'] === $clave ? ' selected' : '' ?>><?= $texto ?></option>
                 <?php endforeach; ?>
             </select>
-            <?php // Sin JS el `Enter` del buscador envía el formulario, pero el
-                  // desplegable no tiene a dónde ir solo: este botón es su
-                  // camino, y con JS no lo enseña nadie. ?>
+            <?php endif; ?>
             <noscript><button type="submit" class="btn btn-sm btn-outline-secondary">Aplicar</button></noscript>
         </form>
 
+        <?php if (!$inTrash): ?>
+        <div class="gf-org-toolbar d-flex flex-wrap align-items-center gap-2 mb-4">
+            <div class="btn-group btn-group-sm gf-prop-tabs" role="group" aria-label="Filtrar por propiedad">
+                <?php foreach ([
+                    ''       => 'Todos',
+                    'mine'   => 'Míos',
+                    'shared' => 'Compartidos conmigo',
+                ] as $pKey => $pLabel):
+                    $pActive = $propiedadActual === $pKey;
+                ?>
+                    <a class="btn btn-outline-secondary<?= $pActive ? ' active' : '' ?>"
+                       href="/dashboard<?= $filtroQs(['propiedad' => $pKey === '' ? null : $pKey, 'page' => null]) ?>"
+                       <?= $pActive ? 'aria-current="true"' : '' ?>><?= $pLabel ?></a>
+                <?php endforeach; ?>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 ms-md-auto">
+                <select id="dashFolder" class="form-select form-select-sm gf-org-select" aria-label="Filtrar por carpeta" data-vf-dash-filter="carpeta">
+                    <option value="">Todas las carpetas</option>
+                    <option value="none"<?= $carpetaActual === 'none' ? ' selected' : '' ?>>Sin carpeta</option>
+                    <?php foreach ($folders as $fld): ?>
+                        <option value="<?= (int) $fld['id'] ?>"<?= $carpetaActual === (string) $fld['id'] ? ' selected' : '' ?>>
+                            <?= View::escape((string) $fld['name']) ?> (<?= (int) ($fld['forms_count'] ?? 0) ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+
+                <button type="button" class="btn btn-sm btn-outline-secondary gf-org-manage-btn" data-bs-toggle="modal" data-bs-target="#manageFoldersModal">
+                    <i class="fa-regular fa-folder me-1" aria-hidden="true"></i>Gestionar carpetas
+                </button>
+
+                <?php if ($tags !== []): ?>
+                <select id="dashTag" class="form-select form-select-sm gf-org-select" aria-label="Filtrar por etiqueta" data-vf-dash-filter="etiqueta">
+                    <option value="">Todas las etiquetas</option>
+                    <?php foreach ($tags as $tg): ?>
+                        <option value="<?= (int) $tg['id'] ?>"<?= $etiquetaActual === (string) $tg['id'] ? ' selected' : '' ?>>
+                            #<?= View::escape((string) $tg['name']) ?> (<?= (int) ($tg['forms_count'] ?? 0) ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
         <?php if (empty($forms)): ?>
-            <?php // Con la barra todavía arriba: quitar el filtro se hace desde
-                  // aquí, sin tener que saber la URL del dashboard. ?>
             <div id="dashNoResults">
                 <div class="card border-0 shadow-sm">
                     <div class="card-body text-center py-5">
-                        <div class="app-empty-icon mb-3"><i class="fa-solid fa-magnifying-glass"></i></div>
-                        <h4 class="h6 fw-bold">Sin resultados</h4>
-                        <p class="text-muted small mb-3">Ningún formulario coincide con tu búsqueda o filtro.</p>
-                        <?php if ($filtros['q'] !== '' || $filtros['estado'] !== '' || $filtros['orden'] !== 'updated'): ?>
-                            <a href="/dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-rotate-left me-1"></i>Quitar el filtro</a>
+                        <?php if ($inTrash && $filtros['q'] === ''): ?>
+                            <div class="app-empty-icon mb-3"><i class="fa-solid fa-trash-can"></i></div>
+                            <h4 class="h6 fw-bold">La papelera está vacía</h4>
+                            <p class="text-muted small mb-3">Los formularios que elimines aparecerán aquí para que puedas restaurarlos o borrarlos de forma definitiva.</p>
+                            <a href="/dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-left me-1"></i>Volver a mis formularios</a>
+                        <?php else: ?>
+                            <div class="app-empty-icon mb-3"><i class="fa-solid fa-magnifying-glass"></i></div>
+                            <h4 class="h6 fw-bold">Sin resultados</h4>
+                            <p class="text-muted small mb-3">Ningún formulario coincide con tu búsqueda o filtro.</p>
+                            <?php if ($filtros['q'] !== '' || $filtros['estado'] !== '' || $filtros['orden'] !== 'updated'): ?>
+                                <a href="/dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-rotate-left me-1"></i>Quitar el filtro</a>
+                            <?php endif; ?>
                         <?php endif; ?>
                     </div>
                 </div>
             </div>
-        <?php else: ?>
-        <div class="row g-3" id="dashGrid">
+        <?php elseif ($inTrash): ?>
+        <div class="row g-3" id="dashTrashGrid" data-vf-forms-grid="trash">
             <?php foreach ($forms as $form): ?>
             <?php
             $subCount = (int) ($form['submissions_count'] ?? 0);
-            $lastAt = (string) ($form['last_submission_at'] ?? '');
-            $lastText = $relativeTs($lastAt);
-            $publicUrl = '/e/' . $form['slug'];
+            $deletedAt = (string) ($form['deleted_at'] ?? '');
+            $deletedText = $deletedAt !== '' ? View::relative($deletedAt) : '—';
+            $origSlug = (string) ($form['original_slug'] ?? \App\Models\Form::originalSlug((string) $form['slug']));
             ?>
-            <div class="col-md-6 col-xl-4 app-dash-card-col paginate-item"
-                 data-status="<?= View::escape($form['status']) ?>"
-                 data-title="<?= View::escape(mb_strtolower($form['title'] . ' ' . $form['description'])) ?>"
-                 data-subs="<?= $subCount ?>"
-                 data-updated="<?= View::timestamp($form['updated_at']) ?>"
-                 data-activity="<?= $lastAt === '' ? 0 : View::timestamp($lastAt) ?>">
-                <div class="card border-0 shadow-sm app-form-card h-100 app-dash-card">
+            <div class="col-md-6 col-xl-4 app-dash-card-col paginate-item" data-vf-trash-card="<?= (int) $form['id'] ?>">
+                <div class="card border-0 shadow-sm app-form-card h-100 app-dash-card gf-trash-card">
                     <div class="card-body d-flex flex-column">
-                        <div class="d-flex align-items-start justify-content-between mb-2">
-                            <span class="app-status app-status-<?= View::escape($form['status']) ?>">
-                                <?= View::escape(\App\Models\Form::statusLabel((string) $form['status'])) ?>
+                        <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                            <span class="gf-trash-pill">
+                                <i class="fa-solid fa-trash-can me-1"></i>En papelera
                             </span>
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="app-sub-count small text-muted d-none d-sm-inline">
-                                    <i class="fa-solid fa-file-lines me-1"></i><?= $subCount ?>
-                                </span>
-                                <div class="dropdown app-dash-dd">
-                                    <button class="btn btn-sm btn-light app-dd-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más acciones">
-                                        <i class="fa-solid fa-ellipsis-vertical"></i>
-                                    </button>
-                                    <ul class="dropdown-menu dropdown-menu-end shadow border-0 app-dash-menu">
-                                        <li><a class="dropdown-item" href="#" data-role="copy" data-url="<?= View::escape($publicUrl) ?>"><i class="fa-solid fa-link me-2 text-muted"></i>Copiar enlace</a></li>
-                                        <li><a class="dropdown-item" href="<?= $publicUrl ?>" target="_blank"><i class="fa-solid fa-arrow-up-right-from-square me-2 text-muted"></i>Abrir público</a></li>
-                                        <li><hr class="dropdown-divider"></li>
-                                        <?php // F3 — La exención se decide por la política de la
-                                              // instancia y el permiso del DUEÑO. Con la política
-                                              // apagada (default) `requiredFor()` no toca la BD:
-                                              // solo cuando está encendida paga una consulta por
-                                              // tarjeta, que es el precio de no inventar la regla. ?>
-                                        <?php $needsReview = \App\Services\ReviewPolicy::requiredFor($form); ?>
-                                        <?php if (in_array($form['status'], ['draft', 'closed', 'approved'], true)): ?>
-                                            <?php // Un formulario con revisión no ofrece «Publicar»: el botón
-                                                  // solo produciría un error de vuelta. Un `approved` sí: ya pasó
-                                                  // la revisión y publicarlo es el paso que le toca al dueño. ?>
-                                            <?php if ($form['status'] === 'draft' && $needsReview): ?>
-                                                <li>
-                                                    <form method="post" action="/forms/<?= (int) $form['id'] ?>/review/send" class="m-0">
-                                                        <?= \App\Core\Csrf::field() ?>
-                                                        <button type="submit" class="dropdown-item"><i class="fa-solid fa-paper-plane me-2 text-info"></i>Enviar a revisión</button>
-                                                    </form>
-                                                </li>
-                                            <?php else: ?>
-                                                <?php $accion = $form['status'] === 'closed' ? 'Reabrir' : 'Publicar'; ?>
-                                                <li>
-                                                    <form method="post" action="/forms/<?= (int) $form['id'] ?>/publish" class="m-0"
-                                                          data-confirm="¿<?= $form['status'] === 'closed' ? 'Reabrir este formulario? Volverá a aceptar respuestas con el mismo enlace.' : 'Publicar este formulario? Quedará disponible para cualquiera que tenga el enlace.' ?>"
-                                                          data-confirm-ok="<?= $accion ?>" data-confirm-tone="primary">
-                                                        <?= \App\Core\Csrf::field() ?>
-                                                        <button type="submit" class="dropdown-item"><i class="fa-solid fa-globe me-2 text-success"></i><?= $accion ?></button>
-                                                    </form>
-                                                </li>
-                                            <?php endif; ?>
-                                        <?php endif; ?>
-                                        <?php // F3 — Aprobar/devolver desde la propia tarjeta, que es
-                                              // donde el revisor ya está mirando. ?>
-                                        <?php if ($form['status'] === 'in_review' && ($canReview ?? false)): ?>
-                                            <li>
-                                                <form method="post" action="/forms/<?= (int) $form['id'] ?>/review/approve" class="m-0"
-                                                      data-confirm="¿Aprobar este formulario? Quedará listo para publicar; su propietario decidirá cuándo sale al público."
-                                                      data-confirm-ok="Aprobar" data-confirm-tone="primary">
-                                                    <?= \App\Core\Csrf::field() ?>
-                                                    <button type="submit" class="dropdown-item"><i class="fa-solid fa-check me-2 text-success"></i>Aprobar</button>
-                                                </form>
-                                            </li>
-                                            <li>
-                                                <form method="post" action="/forms/<?= (int) $form['id'] ?>/review/return" class="m-0" data-confirm="¿Devolver este formulario al dueño como borrador? No se publicará."
-                                                data-confirm-ok="Devolver" data-confirm-tone="primary" data-confirm-reason>
-                                                    <?= \App\Core\Csrf::field() ?>
-                                                    <input type="hidden" name="reason" value="">
-                                                    <button type="submit" class="dropdown-item"><i class="fa-solid fa-rotate-left me-2 text-warning"></i>Devolver a borrador</button>
-                                                </form>
-                                            </li>
-                                        <?php endif; ?>
-                                        <?php if ($form['status'] === 'published'): ?>
-                                            <li>
-                                                <form method="post" action="/forms/<?= (int) $form['id'] ?>/close" class="m-0">
-                                                    <?= \App\Core\Csrf::field() ?>
-                                                    <button type="submit" class="dropdown-item"><i class="fa-solid fa-lock me-2 text-warning"></i>Cerrar</button>
-                                                </form>
-                                            </li>
-                                        <?php endif; ?>
-                                        <li><hr class="dropdown-divider"></li>
-                                        <li>
-                                            <form method="post" action="/forms/<?= (int) $form['id'] ?>/delete" class="m-0"
-                                                  data-confirm="¿Eliminar este formulario y todas sus respuestas? Esta acción no se puede deshacer."
-                                                  data-confirm-ok="Eliminar formulario">
-                                                <?= \App\Core\Csrf::field() ?>
-                                                <button type="submit" class="dropdown-item text-danger"><i class="fa-solid fa-trash me-2"></i>Eliminar</button>
-                                            </form>
-                                        </li>
-                                    </ul>
-                                </div>
-                            </div>
+                            <span class="app-sub-count small text-muted">
+                                <i class="fa-solid fa-file-lines me-1"></i><?= $subCount ?> respuesta<?= $subCount === 1 ? '' : 's' ?>
+                            </span>
                         </div>
-                        <h4 class="h6 fw-bold card-title mb-1"><?= View::escape($form['title']) ?></h4>
-                        <p class="text-muted small mb-2 flex-grow-1 app-truncate-2"><?= View::escape($form['description'] ?: 'Sin descripción') ?></p>
-                        <div class="app-dash-meta small text-muted mb-3">
-                            <span><i class="fa-regular fa-clock me-1"></i>Últ. respuesta: <?= View::escape($lastText) ?></span>
+                        <h4 class="h6 fw-bold card-title mb-1"><?= View::escape((string) $form['title']) ?></h4>
+                        <p class="text-muted small mb-2 flex-grow-1 app-truncate-2"><?= View::escape(((string) ($form['description'] ?? '')) ?: 'Sin descripción') ?></p>
+                        <div class="app-dash-meta small text-muted mb-3 d-flex flex-column gap-1">
+                            <span><i class="fa-regular fa-clock me-1"></i>Eliminado: <?= View::escape($deletedText) ?></span>
+                            <span><i class="fa-solid fa-link me-1"></i>/e/<?= View::escape($origSlug) ?></span>
                         </div>
-                        <?php
-                        // V5 — Sparkline de actividad (últimos días, por día local).
-                        $sparkCounts = $activity['forms'][(int) $form['id']] ?? null;
-                        if (is_array($sparkCounts) && count($sparkCounts) > 0):
-                            $sparkMax = max(1, (int) ($activity['max'] ?? 0));
-                            $sparkW = 150;
-                            $sparkH = 24;
-                            $sparkN = count($sparkCounts);
-                            $barW = $sparkW / $sparkN;
-                        ?>
-                        <div class="app-spark mb-3" title="Actividad: respuestas en los últimos <?= $sparkN ?> días" aria-label="Actividad: respuestas en los últimos <?= $sparkN ?> días">
-                            <svg class="app-spark-svg" viewBox="0 0 <?= $sparkW ?> <?= $sparkH ?>" preserveAspectRatio="none" role="img">
-                                <?php foreach ($sparkCounts as $sparkI => $sparkV): ?>
-                                    <?php
-                                        $sparkV = (int) $sparkV;
-                                        $h = $sparkV > 0 ? max(2, (int) round(($sparkV / $sparkMax) * ($sparkH - 3))) : 1;
-                                        $x = round($sparkI * $barW);
-                                        $barWd = max(2, (int) round($barW) - 1);
-                                    ?>
-                                    <rect class="<?= $sparkI === $sparkN - 1 ? 'app-spark-last' : 'app-spark-bar' ?>" x="<?= $x ?>" y="<?= $sparkH - $h ?>" width="<?= $barWd ?>" height="<?= $h ?>" rx="1"></rect>
-                                <?php endforeach; ?>
-                            </svg>
-                        </div>
-                        <?php endif; ?>
-                        <div class="d-flex gap-2">
-                            <a href="/forms/<?= (int) $form['id'] ?>" class="btn btn-sm btn-outline-secondary app-btn-icon" title="Ver detalles"><i class="fa-solid fa-eye"></i></a>
-                            <a href="/forms/<?= (int) $form['id'] ?>/builder" class="btn btn-sm btn-outline-primary app-btn-icon" title="Editar campos"><i class="fa-solid fa-pen"></i></a>
-                            <a href="/forms/<?= (int) $form['id'] ?>/analytics" class="btn btn-sm btn-outline-success app-btn-icon" title="Analítica"><i class="fa-solid fa-chart-column"></i></a>
-                            <button type="button" class="btn btn-sm btn-outline-info app-btn-icon btn-copy-link" data-url="<?= View::escape($publicUrl) ?>" title="Copiar enlace"><i class="fa-solid fa-copy"></i></button>
-                            <?php if ($form['status'] !== 'published'): ?>
-                            <a href="<?= $publicUrl ?>" target="_blank" class="btn btn-sm btn-outline-secondary app-btn-icon" title="Abrir público"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-                            <?php endif; ?>
+                        <div class="gf-trash-actions d-flex flex-wrap align-items-center gap-2 pt-2 border-top">
+                            <form method="post" action="/forms/<?= (int) $form['id'] ?>/restore" class="m-0 flex-grow-1" data-vf-dash-live="restore">
+                                <?= \App\Core\Csrf::field() ?>
+                                <button type="submit" class="btn btn-sm btn-outline-primary w-100 gf-trash-restore-btn">
+                                    <i class="fa-solid fa-rotate-left me-1"></i>Restaurar
+                                </button>
+                            </form>
+                            <form method="post" action="/forms/<?= (int) $form['id'] ?>/purge" class="m-0"
+                                  data-vf-dash-live="purge"
+                                  data-confirm="¿Eliminar definitivamente «<?= View::escape((string) $form['title']) ?>» junto con todas sus respuestas y archivos adjuntos? Esta acción no se puede deshacer."
+                                  data-confirm-ok="Eliminar definitivamente">
+                                <?= \App\Core\Csrf::field() ?>
+                                <button type="submit" class="btn btn-sm gf-btn-danger-ghost" title="Eliminar definitivamente" aria-label="Eliminar definitivamente">
+                                    <i class="fa-solid fa-trash-can me-1"></i>Eliminar
+                                </button>
+                            </form>
                         </div>
                     </div>
                 </div>
             </div>
+            <?php endforeach; ?>
+        </div>
+
+        <?= View::partial('dashboard/_pagination', [
+            'listado' => $listado,
+            'base'    => '/dashboard',
+            'qs'      => $filtroQs([]),
+        ]) ?>
+        <?php else: ?>
+        <div class="row g-3" id="dashGrid" data-vf-forms-grid="active">
+            <?php foreach ($forms as $form): ?>
+                <?= View::partial('dashboard/_form_card', [
+                    'form'         => $form,
+                    'user'         => $user,
+                    'tagsByForm'   => $tagsByForm,
+                    'sharesByForm' => $sharesByForm,
+                    'activity'     => $activity ?? ['forms' => [], 'max' => 0],
+                    'canCreate'    => $canCreate ?? \App\Core\Auth::can('forms.create'),
+                    'canReview'    => $canReview ?? false,
+                ]) ?>
             <?php endforeach; ?>
         </div>
 
@@ -392,55 +394,73 @@ $relativeTs = static function (string $timestamp): string {
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
                 </div>
                 <div class="modal-body p-4">
-                    <?php // P9/V6 — Galería de arranque: una tarjeta «en blanco» y una
-                          // por plantilla, al estilo de la portada de Google Forms. El
-                          // servidor NO lee `mode`: solo `template` (vacío = en blanco),
-                          // así que la elección es un único grupo de radios `template` y
-                          // elegir una tarjeta ya decide el modo. ?>
-                    <h6 class="app-type-grid-title"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>¿Cómo quieres empezar?</h6>
-                    <div class="app-tpl-grid mb-4">
-                        <label class="app-tpl-card app-tpl-checked">
-                            <input class="visually-hidden" type="radio" name="template" value="" checked>
-                            <span class="app-tpl-cover app-tpl-cover-blank"><i class="fa-solid fa-plus"></i></span>
-                            <span class="app-tpl-body">
-                                <span class="app-tpl-name"><?= View::escape((string) ($blank['name'] ?? 'Formulario en blanco')) ?></span>
-                                <span class="app-tpl-desc"><?= View::escape((string) ($blank['description'] ?? '')) ?></span>
-                            </span>
-                        </label>
-                        <?php if (!empty($templates)): ?>
-                            <?php
-                            // Icono de la portada de la tarjeta: el del primer tipo
-                            // de la plantilla (`TemplateService::list()` → `types`).
-                            $vfTypeIcon = [
-                                'text' => 'fa-i-cursor', 'textarea' => 'fa-align-left', 'email' => 'fa-envelope',
-                                'number' => 'fa-hashtag', 'date' => 'fa-calendar', 'time' => 'fa-clock',
-                                'datetime-local' => 'fa-calendar-check', 'select' => 'fa-caret-down',
-                                'radio' => 'fa-circle-dot', 'checkbox' => 'fa-square-check',
-                                'url' => 'fa-link', 'tel' => 'fa-phone', 'scale' => 'fa-star',
-                                'range' => 'fa-sliders', 'nps' => 'fa-chart-column',
-                                'star' => 'fa-star-half-stroke', 'matrix' => 'fa-table',
-                                'ranking' => 'fa-list-ol', 'file' => 'fa-paperclip',
-                            ];
-                            ?>
-                            <?php foreach ($templates as $tpl): ?>
-                                <?php $tipos = is_array($tpl['types'] ?? null) ? $tpl['types'] : []; ?>
-                                <label class="app-tpl-card">
-                                    <input class="visually-hidden" type="radio" name="template" value="<?= View::escape((string) $tpl['key']) ?>">
-                                    <span class="app-tpl-cover"><i class="fa-solid <?= View::escape($vfTypeIcon[(string) ($tipos[0] ?? '')] ?? 'fa-clipboard-list') ?>"></i></span>
+                    <?php
+                    $userTemplates = is_array($userTemplates ?? null) ? $userTemplates : [];
+                    $vfTypeIcon = [
+                        'text' => 'fa-i-cursor', 'textarea' => 'fa-align-left', 'email' => 'fa-envelope',
+                        'number' => 'fa-hashtag', 'date' => 'fa-calendar', 'time' => 'fa-clock',
+                        'datetime-local' => 'fa-calendar-check', 'select' => 'fa-caret-down',
+                        'radio' => 'fa-circle-dot', 'checkbox' => 'fa-square-check',
+                        'url' => 'fa-link', 'tel' => 'fa-phone', 'scale' => 'fa-star',
+                        'range' => 'fa-sliders', 'nps' => 'fa-chart-column',
+                        'star' => 'fa-star-half-stroke', 'matrix' => 'fa-table',
+                        'ranking' => 'fa-list-ol', 'file' => 'fa-paperclip',
+                    ];
+                    ?>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                        <h6 class="app-type-grid-title mb-0"><i class="fa-solid fa-wand-magic-sparkles me-1"></i>¿Cómo quieres empezar?</h6>
+                        <ul class="nav nav-pills gf-tpl-tabs" id="tplGalleryTabs" role="tablist">
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link active" id="tplTabSystemBtn" data-bs-toggle="pill" data-bs-target="#tplTabSystem" type="button" role="tab" aria-controls="tplTabSystem" aria-selected="true">
+                                    Del sistema <span class="gf-tpl-tab-count"><?= count((array) ($templates ?? [])) ?></span>
+                                </button>
+                            </li>
+                            <li class="nav-item" role="presentation">
+                                <button class="nav-link" id="tplTabMineBtn" data-bs-toggle="pill" data-bs-target="#tplTabMine" type="button" role="tab" aria-controls="tplTabMine" aria-selected="false">
+                                    Mis plantillas <span class="gf-tpl-tab-count" id="tplMineCountBadge"><?= count($userTemplates) ?></span>
+                                </button>
+                            </li>
+                        </ul>
+                    </div>
+
+                    <div class="tab-content" id="tplGalleryTabContent">
+                        <div class="tab-pane fade show active" id="tplTabSystem" role="tabpanel" aria-labelledby="tplTabSystemBtn">
+                            <div class="app-tpl-grid mb-3">
+                                <label class="app-tpl-card app-tpl-checked">
+                                    <input class="visually-hidden" type="radio" name="template" value="" checked>
+                                    <span class="app-tpl-cover app-tpl-cover-blank"><i class="fa-solid fa-plus"></i></span>
                                     <span class="app-tpl-body">
-                                        <span class="app-tpl-name"><?= View::escape((string) $tpl['name']) ?></span>
-                                        <?php if (!empty($tpl['description'])): ?>
-                                            <span class="app-tpl-desc"><?= View::escape((string) $tpl['description']) ?></span>
-                                        <?php endif; ?>
-                                        <span class="app-tpl-q"><?= (int) $tpl['questions'] ?> pregunta<?= (int) $tpl['questions'] === 1 ? '' : 's' ?><?php if ((int) $tpl['sections'] > 0): ?> · <?= (int) $tpl['sections'] ?> <?= (int) $tpl['sections'] === 1 ? 'sección' : 'secciones' ?><?php endif; ?></span>
+                                        <span class="app-tpl-name"><?= View::escape((string) ($blank['name'] ?? 'Formulario en blanco')) ?></span>
+                                        <span class="app-tpl-desc"><?= View::escape((string) ($blank['description'] ?? '')) ?></span>
                                     </span>
                                 </label>
-                            <?php endforeach; ?>
-                        <?php endif; ?>
+                                <?php if (!empty($templates)): ?>
+                                    <?php foreach ($templates as $tpl): ?>
+                                        <?php $tipos = is_array($tpl['types'] ?? null) ? $tpl['types'] : []; ?>
+                                        <label class="app-tpl-card">
+                                            <input class="visually-hidden" type="radio" name="template" value="<?= View::escape((string) $tpl['key']) ?>">
+                                            <span class="app-tpl-cover"><i class="fa-solid <?= View::escape($vfTypeIcon[(string) ($tipos[0] ?? '')] ?? 'fa-clipboard-list') ?>"></i></span>
+                                            <span class="app-tpl-body">
+                                                <span class="app-tpl-name"><?= View::escape((string) $tpl['name']) ?></span>
+                                                <?php if (!empty($tpl['description'])): ?>
+                                                    <span class="app-tpl-desc"><?= View::escape((string) $tpl['description']) ?></span>
+                                                <?php endif; ?>
+                                                <span class="app-tpl-q"><?= (int) $tpl['questions'] ?> pregunta<?= (int) $tpl['questions'] === 1 ? '' : 's' ?><?php if ((int) $tpl['sections'] > 0): ?> · <?= (int) $tpl['sections'] ?> <?= (int) $tpl['sections'] === 1 ? 'sección' : 'secciones' ?><?php endif; ?></span>
+                                            </span>
+                                        </label>
+                                    <?php endforeach; ?>
+                                <?php endif; ?>
+                            </div>
+                            <?php if (empty($templates)): ?>
+                                <div class="form-text mb-3">No hay plantillas instaladas en <code>database/templates</code>.</div>
+                            <?php endif; ?>
+                        </div>
+
+                        <div class="tab-pane fade" id="tplTabMine" role="tabpanel" aria-labelledby="tplTabMineBtn">
+                            <?= View::partial('dashboard/_user_templates_pane', ['userTemplates' => $userTemplates]) ?>
+                        </div>
                     </div>
-                    <?php if (empty($templates)): ?>
-                        <div class="form-text mb-4">No hay plantillas instaladas en <code>database/templates</code>.</div>
-                    <?php endif; ?>
+
                     <div class="form-text">El formulario toma como título y descripción lo que dice la tarjeta elegida; los cambias en el constructor.</div>
                 </div>
                 <div class="modal-footer border-0">
@@ -450,5 +470,54 @@ $relativeTs = static function (string $timestamp): string {
         </form>
     </div>
 </div>
+
+<!-- Modal Gestionar carpetas -->
+<div class="modal fade" id="manageFoldersModal" tabindex="-1" aria-labelledby="manageFoldersModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow">
+            <div class="modal-header border-0 pb-0">
+                <div>
+                    <h5 class="modal-title h6 fw-bold mb-0" id="manageFoldersModalLabel">Gestionar carpetas</h5>
+                    <p class="text-muted small mb-0 mt-1">Crea, renombra o elimina tus carpetas personales para organizar tus formularios.</p>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+            </div>
+            <div class="modal-body pt-3">
+                <form method="post" action="/folders" class="gf-folder-create-form d-flex flex-wrap gap-2 mb-4" data-vf-dash-live="folder">
+                    <?= \App\Core\Csrf::field() ?>
+                    <input type="text" name="name" class="form-control form-control-sm flex-grow-1" placeholder="Nombre de la nueva carpeta" maxlength="80" required aria-label="Nombre de la nueva carpeta">
+                    <select name="color" class="form-select form-select-sm gf-folder-color-select" aria-label="Color">
+                        <?php foreach ([
+                            'slate'   => 'Gris',
+                            'blue'    => 'Azul',
+                            'emerald' => 'Verde',
+                            'amber'   => 'Ámbar',
+                            'rose'    => 'Rosa',
+                            'violet'  => 'Violeta',
+                        ] as $cKey => $cLabel): ?>
+                            <option value="<?= $cKey ?>"><?= $cLabel ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                    <button type="submit" class="btn btn-sm btn-primary app-btn-primary">
+                        <i class="fa-solid fa-plus me-1" aria-hidden="true"></i>Crear
+                    </button>
+                </form>
+
+                <div id="vfFoldersModalList">
+                    <?= View::partial('dashboard/_folders_modal_list', ['folders' => $folders]) ?>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<form method="post" action="/templates/0/delete" id="deleteTemplateForm" hidden
+      data-vf-live-delete-template
+      data-confirm="¿Eliminar esta plantilla? Los formularios ya creados a partir de ella no se verán afectados."
+      data-confirm-ok="Eliminar plantilla">
+    <?= \App\Core\Csrf::field() ?>
+</form>
+
+<?= View::partial('dashboard/forms/_save_template_modal', ['returnTo' => '/dashboard']) ?>
 
 <script src="<?= View::asset('js/dashboard.js') ?>" defer></script>
