@@ -27,8 +27,10 @@ class InstallGuardTest
 
     public function tearDown(): void
     {
-        InstallGuard::setLockPathForTesting(null);
+        // Desmarcar ANTES de restaurar el lockPath real; hacerlo al revés
+        // borraría `storage/installed.lock` de la instancia viva.
         InstallGuard::desmarcarParaTesting();
+        InstallGuard::setLockPathForTesting(null);
         @rmdir($this->dir);
     }
 
@@ -105,10 +107,12 @@ class InstallGuardTest
 
     public function testElInstaladorRealNoEstaMarcadoEnElRepo(): void
     {
-        // Si el repo trajera el marcador, nadie podría instalar la app con este
-        // fichero. (En una instalación real ya existirá; aquí comprobamos que no
-        // lo versionamos por error.)
-        assertFalse(is_file($this->raiz . '/storage/installed.lock'), 'el repo no trae installed.lock');
+        // Si el repo versionara el marcador, nadie podría instalar la app al
+        // clonarlo. En una instalación viva el fichero SÍ existe en disco, así
+        // que comprobamos que `.gitignore` lo excluye explícitamente.
+        $gitignore = (string) file_get_contents($this->raiz . '/.gitignore');
+        assertTrue(str_contains($gitignore, 'storage/installed.lock'), '.gitignore debe excluir storage/installed.lock');
+        assertTrue(str_contains($gitignore, "\n.env\n") || str_starts_with($gitignore, ".env\n"), '.gitignore debe excluir .env');
     }
 
     public function testRequisitosSobreLaRaizRealNoDanErrores(): void
@@ -123,5 +127,79 @@ class InstallGuardTest
         $problemas = InstallGuard::revisarRequisitos('/ruta/que/no/existe');
 
         assertTrue(InstallGuard::hayErrores($problemas), 'una raíz inexistente da errores');
+    }
+
+    public function testAsegurarDirectoriosCreaSubcarpetasStorage(): void
+    {
+        $tmpRaiz = sys_get_temp_dir() . '/vf_install_dirs_' . bin2hex(random_bytes(4));
+        mkdir($tmpRaiz, 0775, true);
+
+        try {
+            InstallGuard::asegurarDirectorios($tmpRaiz);
+            foreach (['storage', 'storage/uploads', 'storage/branding', 'storage/backups', 'storage/cache'] as $rel) {
+                assertTrue(is_dir($tmpRaiz . '/' . $rel), 'debe crear ' . $rel);
+            }
+        } finally {
+            foreach (['storage/cache', 'storage/backups', 'storage/branding', 'storage/uploads', 'storage'] as $rel) {
+                @rmdir($tmpRaiz . '/' . $rel);
+            }
+            @rmdir($tmpRaiz);
+        }
+    }
+
+    public function testBasePathDesdeScriptSoportaRaizYSubdirectorio(): void
+    {
+        assertSame('', InstallGuard::basePathDesdeScript('/index.php'));
+        assertSame('', InstallGuard::basePathDesdeScript('/install.php'));
+        assertSame('/formularios', InstallGuard::basePathDesdeScript('/formularios/index.php'));
+        assertSame('/a/b', InstallGuard::basePathDesdeScript('/a/b/install.php'));
+    }
+
+    public function testRedireccionInstalacionSinLockNiEnv(): void
+    {
+        $tmpRaiz = sys_get_temp_dir() . '/vf_install_redir_' . bin2hex(random_bytes(4));
+        mkdir($tmpRaiz, 0775, true);
+
+        try {
+            // Navegador normal en raíz -> 302 a /install.php
+            $r1 = InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/dashboard', false);
+            assertNotNull($r1);
+            assertSame(302, $r1['status']);
+            assertSame('/install.php', $r1['location'] ?? null);
+
+            // Navegador en subdirectorio -> 302 a /app/install.php
+            $r2 = InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/app/index.php', '/app/login', false);
+            assertNotNull($r2);
+            assertSame(302, $r2['status']);
+            assertSame('/app/install.php', $r2['location'] ?? null);
+
+            // Petición AJAX/JSON -> 503 JSON
+            $r3 = InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/dashboard', true);
+            assertNotNull($r3);
+            assertSame(503, $r3['status']);
+            assertSame([
+                'ok'        => false,
+                'installed' => false,
+                'redirect'  => '/install.php',
+            ], $r3['json'] ?? null);
+
+            // Assets e install.php nunca redirigen (cero bucles)
+            assertNull(InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/assets/css/app.css', false));
+            assertNull(InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/app/index.php', '/app/assets/js/app.js', false));
+            assertNull(InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/install.php?paso=base', false));
+
+            // Solo lock SIN .env -> sigue sin estar completa y redirige
+            InstallGuard::marcarInstalado('admin@test.local');
+            assertFalse(InstallGuard::instalacionCompleta($tmpRaiz));
+            assertNotNull(InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/', false));
+
+            // Lock + .env -> instalación completa, no redirige
+            file_put_contents($tmpRaiz . '/.env', "APP_ENV=testing\n");
+            assertTrue(InstallGuard::instalacionCompleta($tmpRaiz));
+            assertNull(InstallGuard::resolverRedireccionInstalacion($tmpRaiz, '/index.php', '/', false));
+        } finally {
+            @unlink($tmpRaiz . '/.env');
+            @rmdir($tmpRaiz);
+        }
     }
 }

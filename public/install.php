@@ -49,6 +49,12 @@ Session::start($config['session']);
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('X-Frame-Options: DENY');
+$cspInstall = (string) ($config['app']['csp_policy'] ?? '');
+if ($cspInstall !== '') {
+    header('Content-Security-Policy: ' . $cspInstall);
+}
+
+$installBase = InstallGuard::basePathDesdeScript((string) ($_SERVER['SCRIPT_NAME'] ?? '/install.php'));
 
 // --- Estado del asistente ----------------------------------------------------
 // Se resuelve ANTES del gate: al terminar, el instalador se marca como hecho y
@@ -64,13 +70,14 @@ if (!is_array($datos)) {
 // No hay bypass por URL (`?force` se retiró): reinstalar exige borrar el lock a
 // mano en el servidor. Un parámetro público que reabre el asistente es una vía
 // para pisar una instalación viva.
-if (InstallGuard::estaInstalado() && $paso !== 'listo') {
+if (InstallGuard::instalacionCompleta($raiz) && $paso !== 'listo') {
     http_response_code(403);
     View::render('install/installed', [], 'install');
     exit;
 }
 
 // --- Requisitos del servidor ------------------------------------------------
+InstallGuard::asegurarDirectorios($raiz);
 $requisitos = InstallGuard::revisarRequisitos($raiz);
 
 $metodo = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -128,7 +135,7 @@ if ($metodo === 'POST') {
                 $instalador->probarConexionConBase();
 
                 Session::set('vf_install_datos', $dbForm);
-                Response::redirect('/install.php?paso=admin');
+                Response::redirect($installBase . '/install.php?paso=admin');
                 return;
             } catch (\Throwable $e) {
                 $errores[] = $e->getMessage();
@@ -187,7 +194,7 @@ if ($metodo === 'POST') {
                 );
 
                 Session::remove('vf_install_datos');
-                Response::redirect('/install.php?paso=listo');
+                Response::redirect($installBase . '/install.php?paso=listo');
                 return;
             } catch (\Throwable $e) {
                 $errores[] = $e->getMessage();

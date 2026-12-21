@@ -6,6 +6,35 @@ require_once __DIR__ . '/../config/autoload.php';
 
 $raiz = dirname(__DIR__);
 
+// Redirección automática al instalador (estilo WordPress) antes de tocar la BD
+// o fallar por falta de `.env`. Solo aplica a peticiones HTTP reales.
+if (PHP_SAPI !== 'cli') {
+    $accept = strtolower((string) ($_SERVER['HTTP_ACCEPT'] ?? ''));
+    $xrw = strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? ''));
+    $wantsJson = str_contains($accept, 'application/json') || $xrw === 'xmlhttprequest';
+
+    $redireccion = \App\Services\InstallGuard::resolverRedireccionInstalacion(
+        $raiz,
+        (string) ($_SERVER['SCRIPT_NAME'] ?? '/index.php'),
+        (string) ($_SERVER['REQUEST_URI'] ?? '/'),
+        $wantsJson
+    );
+
+    if ($redireccion !== null) {
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        if (isset($redireccion['json'])) {
+            http_response_code($redireccion['status']);
+            header('Content-Type: application/json; charset=UTF-8');
+            echo json_encode($redireccion['json'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        } else {
+            http_response_code($redireccion['status']);
+            header('Location: ' . $redireccion['location']);
+        }
+        exit;
+    }
+}
+
 // El modo mantenimiento se comprueba ANTES del bootstrap: durante una migración
 // la base puede estar a medio camino y `config/bootstrap.php` mataría el proceso
 // al no poder conectar. El lock vive en disco justo por eso.

@@ -46,6 +46,107 @@ final class InstallGuard
     }
 
     /**
+     * Indica si la instancia tiene tanto el marcador de instalación como el
+     * fichero `.env`. Ambos son necesarios para arrancar la aplicación.
+     */
+    public static function instalacionCompleta(string $raiz): bool
+    {
+        return self::estaInstalado() && is_file(rtrim($raiz, '/') . '/.env');
+    }
+
+    /**
+     * Crea automáticamente los subdirectorios de `storage/` requeridos por la
+     * aplicación antes de validar permisos de escritura en el instalador.
+     */
+    public static function asegurarDirectorios(string $raiz): void
+    {
+        $raizLimpia = rtrim($raiz, '/');
+        if (!is_dir($raizLimpia)) {
+            return;
+        }
+
+        foreach (['storage', 'storage/uploads', 'storage/branding', 'storage/backups', 'storage/cache'] as $rel) {
+            $dir = $raizLimpia . '/' . $rel;
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0775, true);
+            }
+        }
+    }
+
+    /**
+     * Calcula el prefijo URL base a partir de `$_SERVER['SCRIPT_NAME']` para
+     * soportar despliegues tanto en la raíz del dominio como en subdirectorios.
+     */
+    public static function basePathDesdeScript(string $scriptName): string
+    {
+        $normalizado = str_replace('\\', '/', $scriptName);
+        $dir = dirname($normalizado);
+        if ($dir === '/' || $dir === '.' || $dir === '\\' || $dir === '') {
+            return '';
+        }
+
+        return '/' . trim($dir, '/');
+    }
+
+    /**
+     * Decide si una petición HTTP entrante a `public/index.php` debe redirigirse
+     * al instalador (`install.php`). Devuelve `null` si la instancia ya está
+     * instalada o si la ruta corresponde a un asset estático / al propio
+     * instalador.
+     *
+     * @return array{status:int, location?:string, json?:array{ok:bool, installed:bool, redirect:string}}|null
+     */
+    public static function resolverRedireccionInstalacion(
+        string $raiz,
+        string $scriptName,
+        string $requestUri,
+        bool $wantsJson
+    ): ?array {
+        if (self::instalacionCompleta($raiz)) {
+            return null;
+        }
+
+        $path = (string) (parse_url($requestUri, PHP_URL_PATH) ?? '/');
+        if ($path === '') {
+            $path = '/';
+        }
+
+        $basePath = self::basePathDesdeScript($scriptName);
+        $relPath = $path;
+        if ($basePath !== '' && ($path === $basePath || str_starts_with($path, $basePath . '/'))) {
+            $relPath = substr($path, strlen($basePath)) ?: '/';
+        }
+
+        if (
+            $relPath === '/install.php'
+            || str_starts_with($relPath, '/install.php/')
+            || $relPath === '/assets'
+            || str_starts_with($relPath, '/assets/')
+            || str_starts_with($relPath, '/favicon.')
+        ) {
+            return null;
+        }
+
+        $destino = $basePath . '/install.php';
+
+        if ($wantsJson) {
+            return [
+                'status' => 503,
+                'json'   => [
+                    'ok'        => false,
+                    'installed' => false,
+                    'redirect'  => $destino,
+                ],
+            ];
+        }
+
+        return [
+            'status'   => 302,
+            'location' => $destino,
+        ];
+    }
+
+    /**
      * Marca la instalación como completada. Escribe un JSON con la fecha (UTC),
      * el email del primer admin —sin la contraseña— y las versiones de app y
      * esquema. `0600`.
