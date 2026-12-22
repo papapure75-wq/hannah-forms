@@ -25,6 +25,13 @@
     --gf-shadow-xs: 0 1px 2px rgba(60, 64, 67, .08);
     --gf-shadow-sm: 0 1px 3px rgba(60, 64, 67, .12), 0 1px 2px rgba(60, 64, 67, .06);
     --gf-shadow-md: 0 4px 14px rgba(60, 64, 67, .11), 0 1px 3px rgba(60, 64, 67, .07);
+
+    /* Tokens globales de movimiento */
+    --vf-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --vf-ease-in: cubic-bezier(0.4, 0, 1, 1);
+    --vf-dur-enter: 200ms;
+    --vf-dur-exit: 140ms;
+    --vf-dur-modal: 240ms;
 }
 
 /* ---------- Tipografía y lienzo base ---------- */
@@ -505,24 +512,13 @@ body {
 .gf-topnav-chevron {
     font-size: .68rem;
     opacity: .72;
-    transition: transform 150ms ease, opacity 150ms ease;
+    transition: transform var(--vf-dur-enter) var(--vf-ease-out), opacity var(--vf-dur-enter) var(--vf-ease-out);
 }
 
 .gf-app-topnav-dd.show .gf-topnav-chevron,
 .gf-app-topnav-dd[aria-expanded="true"] .gf-topnav-chevron {
     transform: rotate(180deg);
     opacity: 1;
-}
-
-@keyframes gfMegaReveal {
-    from {
-        opacity: 0;
-        transform: translateY(-6px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
 }
 
 /* Mega menú desplegable de Administración (Split Panel SaaS) */
@@ -539,13 +535,11 @@ body {
         0 0 0 1px rgba(15, 23, 42, .02) !important;
     background: #ffffff;
     overflow: hidden;
+    transform-origin: top left;
 }
 
-.gf-admin-mega-menu.show {
-    animation: gfMegaReveal 150ms ease-out;
-}
-
-.gf-admin-mega-menu.gf-admin-mega-cols.show {
+.gf-admin-mega-menu.gf-admin-mega-cols.show,
+.gf-admin-mega-menu.gf-admin-mega-cols.vf-dd-closing {
     display: grid;
     grid-template-columns: 252px minmax(410px, 476px);
     gap: 0;
@@ -1250,7 +1244,7 @@ body {
 
 .app-form-card {
     position: relative;
-    overflow: hidden;
+    overflow: visible;
     border: 1px solid #e8eaed !important;
     border-radius: 18px !important;
     box-shadow: 0 2px 8px rgba(15, 23, 42, .03) !important;
@@ -1261,6 +1255,22 @@ body {
     transform: translateY(-2px);
     box-shadow: 0 10px 24px rgba(15, 23, 42, .07) !important;
     border-color: var(--gf-blue-border) !important;
+}
+
+.app-form-card:has(.dropdown-menu.show, .dropdown-menu.vf-dd-closing, .is-open),
+.app-form-card.is-menu-open,
+.app-card:has(.dropdown-menu.show, .dropdown-menu.vf-dd-closing, .is-open),
+.app-card.is-menu-open,
+.card:has(.dropdown-menu.show, .dropdown-menu.vf-dd-closing, .is-open),
+.card.is-menu-open {
+    position: relative;
+    z-index: 40;
+    overflow: visible !important;
+}
+
+.app-form-card:has(.dropdown-menu.show, .dropdown-menu.vf-dd-closing, .is-open),
+.app-form-card.is-menu-open {
+    transform: none !important;
 }
 
 .app-form-card:hover .card-title {
@@ -1422,7 +1432,9 @@ body:has(.builder-layout) {
 /* Barra lateral flotante estilo Google Forms en el Builder */
 .gf-builder-rail {
     position: sticky;
-    top: 1.5rem;
+    top: 88px;
+    align-self: flex-start;
+    z-index: 20;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1433,6 +1445,10 @@ body:has(.builder-layout) {
     border-radius: 16px;
     box-shadow: var(--gf-shadow-md);
     width: 54px;
+}
+
+.app-analytics-index {
+    top: 88px;
 }
 
 .gf-rail-action {
@@ -3475,13 +3491,28 @@ body:has(.builder-layout) {
     font-size: .84rem;
     line-height: 1.4;
     opacity: 0;
-    transform: translateY(10px);
-    transition: opacity 200ms ease, transform 200ms ease;
+    translate: 0 12px;
+    scale: 0.97;
+    transition:
+        opacity var(--vf-dur-enter) var(--vf-ease-out),
+        translate var(--vf-dur-enter) var(--vf-ease-out),
+        scale var(--vf-dur-enter) var(--vf-ease-out);
 }
 
 .gf-toast.is-visible {
     opacity: 1;
-    transform: translateY(0);
+    translate: 0 0;
+    scale: 1;
+}
+
+.gf-toast.is-leaving {
+    opacity: 0;
+    translate: 0 6px;
+    scale: 0.97;
+    transition:
+        opacity var(--vf-dur-exit) var(--vf-ease-in),
+        translate var(--vf-dur-exit) var(--vf-ease-in),
+        scale var(--vf-dur-exit) var(--vf-ease-in);
 }
 
 .gf-toast-icon {
@@ -3553,10 +3584,228 @@ body:has(.builder-layout) {
 @keyframes gfCardEnter {
     from {
         opacity: 0;
-        transform: translateY(-8px) scale(.98);
+        translate: 0 -8px;
+        scale: 0.98;
     }
     to {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        translate: 0 0;
+        scale: 1;
+    }
+}
+
+/* ============================================================
+   Sistema unificado de movimiento (dropdowns, modales,
+   acordeones, offcanvas y tooltips) — GPU-only, compatible
+   con Popper.js (usa `translate` y `scale`, nunca `transform`)
+   ============================================================ */
+
+/* 1. Todos los menús desplegables (.dropdown-menu) */
+.dropdown-menu {
+    transform-origin: top left;
+    opacity: 0;
+    translate: 0 -8px;
+    scale: 0.975;
+    will-change: opacity, translate, scale;
+    transition:
+        opacity var(--vf-dur-enter) var(--vf-ease-out),
+        translate var(--vf-dur-enter) var(--vf-ease-out),
+        scale var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.dropdown-menu.dropdown-menu-end,
+.gf-app-profile-menu {
+    transform-origin: top right;
+}
+
+.dropdown-menu[data-popper-placement^="top"] {
+    transform-origin: bottom left;
+    translate: 0 8px;
+}
+
+.dropdown-menu.dropdown-menu-end[data-popper-placement^="top"],
+.gf-app-profile-menu[data-popper-placement^="top"] {
+    transform-origin: bottom right;
+}
+
+.dropdown-menu.show {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+@starting-style {
+    .dropdown-menu.show {
+        opacity: 0;
+        translate: 0 -8px;
+        scale: 0.975;
+    }
+
+    .dropdown-menu.show[data-popper-placement^="top"] {
+        opacity: 0;
+        translate: 0 8px;
+        scale: 0.975;
+    }
+}
+
+.dropdown-menu.vf-dd-closing {
+    display: block;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    translate: 0 -6px;
+    scale: 0.98;
+    transition:
+        opacity var(--vf-dur-exit) var(--vf-ease-in),
+        translate var(--vf-dur-exit) var(--vf-ease-in),
+        scale var(--vf-dur-exit) var(--vf-ease-in),
+        visibility 0s linear var(--vf-dur-exit);
+}
+
+.dropdown-menu.vf-dd-closing[data-popper-placement^="top"] {
+    translate: 0 6px;
+}
+
+/* Rotación suave del chevron en el botón de perfil */
+.gf-app-profile-btn.dropdown-toggle::after {
+    transition: transform var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.gf-app-profile-btn.dropdown-toggle.show::after,
+.gf-app-profile-btn.dropdown-toggle[aria-expanded="true"]::after {
+    transform: rotate(180deg);
+}
+
+/* 2. Modales y backdrop con desenfoque sutil + bloom */
+.modal-backdrop.fade {
+    opacity: 0;
+    background-color: rgba(15, 23, 42, .35);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    transition: opacity var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.modal-backdrop.show {
+    opacity: 1;
+}
+
+.modal.fade .modal-dialog {
+    transform: none !important;
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.965;
+    will-change: opacity, translate, scale;
+    transition:
+        opacity 160ms var(--vf-ease-in),
+        translate 160ms var(--vf-ease-in),
+        scale 160ms var(--vf-ease-in);
+}
+
+.modal.show .modal-dialog {
+    transform: none !important;
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+    transition:
+        opacity var(--vf-dur-modal) var(--vf-ease-out),
+        translate var(--vf-dur-modal) var(--vf-ease-out),
+        scale var(--vf-dur-modal) var(--vf-ease-out);
+}
+
+.modal.modal-static .modal-dialog {
+    scale: 1.012;
+}
+
+/* 3. Offcanvas (menú móvil / drawer) */
+.offcanvas,
+.offcanvas-lg {
+    transition:
+        transform var(--vf-dur-modal) var(--vf-ease-out),
+        opacity var(--vf-dur-enter) var(--vf-ease-out) !important;
+}
+
+.offcanvas-backdrop.fade {
+    background-color: rgba(15, 23, 42, .35);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    transition: opacity var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.offcanvas-backdrop.show {
+    opacity: 1;
+}
+
+/* 4. Acordeones y paneles colapsables */
+.collapsing {
+    transition:
+        height 220ms var(--vf-ease-out),
+        opacity 200ms var(--vf-ease-out) !important;
+}
+
+.gf-ficha-accordions .collapse:not(.show) {
+    opacity: 0;
+}
+
+.gf-ficha-accordions .collapse.show {
+    opacity: 1;
+    transition: opacity var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.gf-ficha-accordions .app-group-caret {
+    transition: transform var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+/* 5. Tooltips y popovers */
+.tooltip.fade,
+.popover.fade {
+    translate: 0 4px;
+    transition:
+        opacity 150ms var(--vf-ease-in),
+        translate 150ms var(--vf-ease-in);
+}
+
+.tooltip.show,
+.popover.show {
+    translate: 0 0;
+    transition:
+        opacity 150ms var(--vf-ease-out),
+        translate 150ms var(--vf-ease-out);
+}
+
+/* 6. Accesibilidad: respeto estricto a prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --vf-dur-enter: 1ms;
+        --vf-dur-exit: 1ms;
+        --vf-dur-modal: 1ms;
+    }
+
+    .dropdown-menu,
+    .dropdown-menu.show,
+    .dropdown-menu.vf-dd-closing,
+    .modal.fade .modal-dialog,
+    .modal.show .modal-dialog,
+    .modal-backdrop.fade,
+    .offcanvas,
+    .offcanvas-lg,
+    .offcanvas-backdrop.fade,
+    .collapsing,
+    .gf-ficha-accordions .collapse.show,
+    .gf-toast,
+    .gf-toast.is-visible,
+    .gf-toast.is-leaving,
+    .tooltip.fade,
+    .tooltip.show,
+    .popover.fade,
+    .popover.show,
+    .gf-topnav-chevron,
+    .gf-app-profile-btn.dropdown-toggle::after,
+    .gf-ficha-accordions .app-group-caret {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+        translate: none !important;
+        scale: none !important;
     }
 }

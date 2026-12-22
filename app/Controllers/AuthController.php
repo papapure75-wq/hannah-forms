@@ -210,81 +210,32 @@ class AuthController
      */
     public static function registrationEnabled(): bool
     {
-        return AppSettings::bool(AppSettings::REGISTRATION, (bool) Config::get('app.registration_enabled', false));
+        // Operación local controlada: el autorregistro público está
+        // deshabilitado y las cuentas las crea únicamente el administrador
+        // desde `/admin`.
+        return false;
     }
 
     public function showRegister(): void
     {
-        if (!self::registrationEnabled()) {
-            Response::abort(403, 'El registro público está desactivado en esta instalación.');
+        $msg = 'El registro público está desactivado. Las cuentas son gestionadas por el administrador.';
+        if (Request::wantsJson()) {
+            Response::json(['ok' => false, 'message' => $msg], 403);
             return;
         }
-
-        // `min` es PASSWORD_MIN, no un 10 escrito aquí: `register()` valida
-        // contra la constante y este formulario es la otra mitad del mismo
-        // límite. Con el número fijo, subir el mínimo hacía que el navegador
-        // aceptara lo que el servidor iba a rechazar (y al revés).
-        View::render('auth/register', [
-            'csrf' => Csrf::token(),
-            'min'  => self::PASSWORD_MIN,
-        ], 'guest');
+        Session::flash('error', $msg);
+        Response::redirect('/login');
     }
 
     public function register(): void
     {
-        // El gate va en las DOS rutas, GET y POST, y en el action va ANTES del
-        // csrf: apagar la puerta en el formulario pero no en el POST dejaría un
-        // endpoint vivo que responde «token inválido» en vez de «no hay
-        // registro», que es justo la respuesta que hace perder el tiempo a
-        // quien depura.
-        if (!self::registrationEnabled()) {
-            Response::abort(403, 'El registro público está desactivado en esta instalación.');
+        $msg = 'El registro público está desactivado. Las cuentas son gestionadas por el administrador.';
+        if (Request::wantsJson()) {
+            Response::json(['ok' => false, 'message' => $msg], 403);
             return;
         }
-
-        if (!Csrf::verifyRequest()) {
-            Session::flash('error', 'Token de seguridad inválido.');
-            Response::redirect('/register');
-            return;
-        }
-
-        // Rate limiting: máx. 10 registros por IP cada 10 minutos
-        $ip = Request::ip();
-        if (!RateLimiter::isAllowed('register', $ip, 10, 600)) {
-            Session::flash('error', 'Demasiados intentos de registro. Intenta de nuevo en unos minutos.');
-            Response::redirect('/register');
-            return;
-        }
-
-        $name = trim(Request::post('name', ''));
-        $email = trim(Request::post('email', ''));
-        $password = (string) Request::post('password', '');
-        $passwordConfirm = (string) Request::post('password_confirm', '');
-
-        $invalid = self::validateNewUser($name, $email, $password, $passwordConfirm);
-        if ($invalid !== null) {
-            Session::flash('error', $invalid);
-            Response::redirect('/register');
-            return;
-        }
-
-        if (User::findByEmail($email) !== null) {
-            RateLimiter::recordHit('register', $ip, 600);
-            Session::flash('error', 'No se pudo completar el registro. Verifica los datos e intenta de nuevo.');
-            Response::redirect('/register');
-            return;
-        }
-
-        $userId = User::create($name, $email, $password, 2);
-
-        // Éxito: resetear el contador de este origen
-        RateLimiter::reset('register', $ip);
-
-        Auth::login($userId);
-        SecurityLog::record('auth.register', strtolower($email));
-        Session::flash('success', 'Cuenta creada correctamente.');
-        Response::redirect('/');
-        return;
+        Session::flash('error', $msg);
+        Response::redirect('/login');
     }
 
     public function logout(): void

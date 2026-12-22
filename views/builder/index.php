@@ -342,9 +342,6 @@ $fieldTypes = [
 
 <?php
 $helpButton = static fn(string $html, string $label = 'Qué hace este ajuste'): string => \App\Core\View::help($html, $label);
-$ownerId = isset($form['user_id']) && (int) $form['user_id'] > 0 ? (int) $form['user_id'] : null;
-$brandName = View::brandNameFor($ownerId);
-$brandColor = \App\Core\Brand::withUser($ownerId, static fn (): string => \App\Core\Brand::color());
 ?>
 
 <div class="modal fade" id="formSettingsModal" tabindex="-1" aria-hidden="true" aria-labelledby="formSettingsTitle">
@@ -361,50 +358,6 @@ $brandColor = \App\Core\Brand::withUser($ownerId, static fn (): string => \App\C
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
             </div>
             <div class="modal-body p-4">
-                <section class="gf-modal-section mb-4" aria-label="Apariencia">
-                    <div class="gf-modal-section-head">
-                        <i class="fa-solid fa-palette" aria-hidden="true"></i>
-                        <span>Apariencia</span>
-                    </div>
-
-                    <div class="gf-brand-inherit-card mb-3">
-                        <div class="gf-brand-inherit-main">
-                            <span class="gf-brand-inherit-logo-wrap"><?= View::brandLogoFor($ownerId, 'gf-brand-inherit-logo') ?></span>
-                            <div class="min-w-0">
-                                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-                                    <span class="gf-brand-inherit-name"><?= View::escape($brandName) ?></span>
-                                    <span class="gf-brand-swatch-pill">
-                                        <span class="gf-brand-swatch-dot" aria-hidden="true"></span>
-                                        <span><?= View::escape($brandColor) ?></span>
-                                    </span>
-                                    <span class="gf-brand-sample-btn" aria-hidden="true">Enviar</span>
-                                </div>
-                                <p class="gf-brand-inherit-desc mb-0">
-                                    Este formulario hereda automáticamente el color principal, el fondo claro y el logo configurados en tu cuenta.
-                                </p>
-                            </div>
-                        </div>
-                        <a href="/account/brand" class="gf-brand-config-link text-decoration-none">
-                            <span>Configurar marca</span>
-                            <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
-                        </a>
-                    </div>
-
-                    <div class="gf-font-picker-row">
-                        <div class="gf-font-picker-head">
-                            <label for="stFont" class="form-label small fw-semibold mb-0">Fuente del formulario</label>
-                            <span class="form-text m-0" id="stFontNote" role="status"></span>
-                        </div>
-                        <select class="form-select form-select-sm" id="stFont">
-                            <option value="">Predeterminada</option>
-                            <?php foreach (FormSettings::fonts() as $familia => $archivo): ?>
-                            <option value="<?= View::escape($familia) ?>"><?= View::escape($familia) ?></option>
-                            <?php endforeach; ?>
-                        </select>
-                        <div class="gf-font-picker-note mt-1">Se sirve localmente desde esta instalación, sin servicios externos.</div>
-                    </div>
-                </section>
-
                 <section class="gf-modal-section" aria-label="Comportamiento">
                     <div class="gf-modal-section-head">
                         <i class="fa-solid fa-sliders" aria-hidden="true"></i>

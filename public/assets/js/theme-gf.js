@@ -430,17 +430,20 @@
             }
             removed = true;
             toast.classList.remove('is-visible');
+            toast.classList.add('is-leaving');
             setTimeout(function () {
                 if (toast.parentNode) {
                     toast.parentNode.removeChild(toast);
                 }
-            }, 220);
+            }, 180);
         };
 
         closeBtn.addEventListener('click', dismiss);
-        setTimeout(function () {
-            toast.classList.add('is-visible');
-        }, 16);
+        requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+                toast.classList.add('is-visible');
+            });
+        });
         setTimeout(dismiss, opts.duration || (opts.actionHref ? 5200 : 3400));
     };
 
@@ -498,4 +501,179 @@
             }
         });
     };
+
+    // 10. Salida fluida unificada para todos los .dropdown-menu de Bootstrap 5
+    //     (mega-menú Administración, perfil, menús ⋮ de tarjetas/cabeceras).
+    //     No bloquea el ciclo nativo de Bootstrap ni el foco/Escape/clic fuera.
+    (function initDropdownExitMotion() {
+        var ddTimers = new WeakMap();
+        var ddSnapshots = new WeakMap();
+        var ddEndHandlers = new WeakMap();
+
+        var prefersReduced = function () {
+            return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        };
+
+        var resolveMenu = function (ev) {
+            var el = ev && ev.target;
+            if (!el || !el.classList) {
+                return null;
+            }
+            if (el.classList.contains('dropdown-menu')) {
+                return el;
+            }
+            if (el.nextElementSibling && el.nextElementSibling.classList.contains('dropdown-menu')) {
+                return el.nextElementSibling;
+            }
+            var host = el.closest ? el.closest('.dropdown, .dropup, .dropend, .dropstart, .btn-group') : null;
+            return host ? host.querySelector(':scope > .dropdown-menu') : null;
+        };
+
+        var resolveHostCard = function (menu) {
+            return menu && menu.closest ? menu.closest('.app-form-card, .app-card, .card, tr') : null;
+        };
+
+        // Posicionamiento `strategy: 'fixed'` + flip contra viewport para
+        // menús contextuales dentro de tarjetas y tablas (evita cualquier
+        // recorte por overflow o bordes inferiores/laterales).
+        var ensureFixedPopper = function (ev) {
+            var trigger = ev.target && ev.target.closest
+                ? ev.target.closest('.app-form-card [data-bs-toggle="dropdown"], .table-responsive [data-bs-toggle="dropdown"], .app-card [data-bs-toggle="dropdown"]')
+                : null;
+            if (!trigger || trigger.getAttribute('data-vf-popper-init') === '1') {
+                return;
+            }
+            if (typeof window.bootstrap === 'undefined' || !window.bootstrap.Dropdown) {
+                return;
+            }
+            trigger.setAttribute('data-vf-popper-init', '1');
+            window.bootstrap.Dropdown.getOrCreateInstance(trigger, {
+                popperConfig: function (defaultConfig) {
+                    return Object.assign({}, defaultConfig, {
+                        strategy: 'fixed',
+                        modifiers: (defaultConfig && Array.isArray(defaultConfig.modifiers) ? defaultConfig.modifiers : []).concat([
+                            { name: 'preventOverflow', options: { boundary: 'viewport', padding: 12 } },
+                            { name: 'flip', options: { boundary: 'viewport', padding: 12 } }
+                        ])
+                    });
+                }
+            });
+        };
+        document.addEventListener('pointerdown', ensureFixedPopper, true);
+        document.addEventListener('keydown', ensureFixedPopper, true);
+
+        var cleanupClosing = function (menu, clearSnapshotStyle) {
+            var timer = ddTimers.get(menu);
+            if (timer) {
+                clearTimeout(timer);
+                ddTimers.delete(menu);
+            }
+            var handler = ddEndHandlers.get(menu);
+            if (handler) {
+                menu.removeEventListener('transitionend', handler);
+                ddEndHandlers.delete(menu);
+            }
+            menu.classList.remove('vf-dd-closing');
+            if (!menu.classList.contains('show')) {
+                var hostCard = resolveHostCard(menu);
+                if (hostCard) {
+                    hostCard.classList.remove('is-menu-open');
+                }
+            }
+            if (clearSnapshotStyle && !menu.classList.contains('show')) {
+                var snap = ddSnapshots.get(menu);
+                if (snap && snap.applied) {
+                    if (snap.hadStyleAfterHide) {
+                        menu.setAttribute('style', snap.styleAfterHide);
+                    } else {
+                        menu.removeAttribute('style');
+                    }
+                    if (!snap.hadPlacementAfterHide) {
+                        menu.removeAttribute('data-popper-placement');
+                    }
+                }
+            }
+            ddSnapshots.delete(menu);
+        };
+
+        document.addEventListener('show.bs.dropdown', function (ev) {
+            var menu = resolveMenu(ev);
+            if (menu) {
+                cleanupClosing(menu, false);
+                var hostCard = resolveHostCard(menu);
+                if (hostCard) {
+                    hostCard.classList.add('is-menu-open');
+                }
+            }
+        });
+
+        document.addEventListener('hide.bs.dropdown', function (ev) {
+            if (prefersReduced()) {
+                return;
+            }
+            var menu = resolveMenu(ev);
+            if (!menu || !menu.classList.contains('show')) {
+                return;
+            }
+            ddSnapshots.set(menu, {
+                style: menu.getAttribute('style'),
+                placement: menu.getAttribute('data-popper-placement'),
+                applied: false,
+                hadStyleAfterHide: false,
+                styleAfterHide: '',
+                hadPlacementAfterHide: false
+            });
+        });
+
+        document.addEventListener('hidden.bs.dropdown', function (ev) {
+            var menu = resolveMenu(ev);
+            if (!menu || menu.classList.contains('show')) {
+                return;
+            }
+            if (prefersReduced()) {
+                var hostCard = resolveHostCard(menu);
+                if (hostCard) {
+                    hostCard.classList.remove('is-menu-open');
+                }
+                return;
+            }
+            var snap = ddSnapshots.get(menu);
+            if (!snap) {
+                var hostCard2 = resolveHostCard(menu);
+                if (hostCard2) {
+                    hostCard2.classList.remove('is-menu-open');
+                }
+                return;
+            }
+            // Preservar las coordenadas de Popper durante los 140ms de salida
+            // para evitar cualquier salto antes de volver a display: none.
+            snap.hadStyleAfterHide = menu.hasAttribute('style');
+            snap.styleAfterHide = menu.getAttribute('style') || '';
+            snap.hadPlacementAfterHide = menu.hasAttribute('data-popper-placement');
+            if (snap.style) {
+                menu.setAttribute('style', snap.style);
+                snap.applied = true;
+            }
+            if (snap.placement && !snap.hadPlacementAfterHide) {
+                menu.setAttribute('data-popper-placement', snap.placement);
+                snap.applied = true;
+            }
+
+            menu.classList.add('vf-dd-closing');
+
+            var onEnd = function (te) {
+                if (te.target !== menu) {
+                    return;
+                }
+                cleanupClosing(menu, true);
+            };
+            ddEndHandlers.set(menu, onEnd);
+            menu.addEventListener('transitionend', onEnd);
+
+            var timer = setTimeout(function () {
+                cleanupClosing(menu, true);
+            }, 180);
+            ddTimers.set(menu, timer);
+        });
+    })();
 })();

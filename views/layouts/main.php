@@ -173,7 +173,6 @@ if ($currentUser !== null) {
                 <div class="collapse app-sidebar-user-menu" id="sidebarUserMenu">
                     <ul class="list-unstyled m-0">
                         <li><span class="app-sidebar-user-email"><?= View::escape($currentUser['email'] ?? '') ?></span></li>
-                        <li><a class="app-sidebar-user-link" href="/account/brand"><i class="fa-solid fa-palette" aria-hidden="true"></i>Mi marca y colores</a></li>
                         <li><a class="app-sidebar-user-link" href="/account/password"><i class="fa-solid fa-user-shield" aria-hidden="true"></i>Seguridad de mi cuenta</a></li>
                         <li>
                             <form method="post" action="/logout" class="m-0">
@@ -361,7 +360,6 @@ if ($currentUser !== null) {
                             <?php if (\App\Core\Auth::can('forms.review')): ?>
                             <li><a class="dropdown-item" href="/review"><i class="fa-solid fa-clipboard-check me-2"></i>Revisión</a></li>
                             <?php endif; ?>
-                            <li><a class="dropdown-item" href="/account/brand"><i class="fa-solid fa-palette me-2"></i>Mi marca y colores</a></li>
                             <li><a class="dropdown-item" href="/account/password"><i class="fa-solid fa-user-shield me-2"></i>Seguridad de mi cuenta</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>

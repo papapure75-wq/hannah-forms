@@ -44,12 +44,35 @@
             toggleAllBtn.setAttribute('aria-expanded', allOpen ? 'true' : 'false');
         };
 
+        var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var faqTimers = new WeakMap();
+
         var setFaqState = function (btn, open) {
             var panelId = btn.getAttribute('aria-controls');
             var panel = panelId ? document.getElementById(panelId) : null;
             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-            if (panel) {
-                panel.hidden = !open;
+            if (!panel) {
+                return;
+            }
+            var prevTimer = faqTimers.get(panel);
+            if (prevTimer) {
+                clearTimeout(prevTimer);
+                faqTimers.delete(panel);
+            }
+            if (open) {
+                panel.classList.remove('is-closing');
+                panel.hidden = false;
+            } else if (reducedMotion || panel.hidden) {
+                panel.classList.remove('is-closing');
+                panel.hidden = true;
+            } else {
+                panel.classList.add('is-closing');
+                var timer = setTimeout(function () {
+                    panel.hidden = true;
+                    panel.classList.remove('is-closing');
+                    faqTimers.delete(panel);
+                }, 150);
+                faqTimers.set(panel, timer);
             }
         };
 
@@ -145,4 +168,71 @@
             });
         }
     });
+
+    // 5. Salida fluida del menú de perfil en portada (Bootstrap 5 dropdown)
+    (function initLandingDropdownExit() {
+        var timers = new WeakMap();
+        var snaps = new WeakMap();
+        var prefersReduced = function () {
+            return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        };
+        var resolveMenu = function (ev) {
+            var el = ev && ev.target;
+            if (!el || !el.classList) {
+                return null;
+            }
+            if (el.nextElementSibling && el.nextElementSibling.classList.contains('dropdown-menu')) {
+                return el.nextElementSibling;
+            }
+            var host = el.closest ? el.closest('.dropdown') : null;
+            return host ? host.querySelector(':scope > .dropdown-menu') : null;
+        };
+        var clear = function (menu) {
+            var t = timers.get(menu);
+            if (t) {
+                clearTimeout(t);
+                timers.delete(menu);
+            }
+            menu.classList.remove('vf-dd-closing');
+            snaps.delete(menu);
+        };
+
+        document.addEventListener('show.bs.dropdown', function (ev) {
+            var menu = resolveMenu(ev);
+            if (menu) {
+                clear(menu);
+            }
+        });
+        document.addEventListener('hide.bs.dropdown', function (ev) {
+            if (prefersReduced()) {
+                return;
+            }
+            var menu = resolveMenu(ev);
+            if (menu && menu.classList.contains('show')) {
+                snaps.set(menu, menu.getAttribute('style') || '');
+            }
+        });
+        document.addEventListener('hidden.bs.dropdown', function (ev) {
+            if (prefersReduced()) {
+                return;
+            }
+            var menu = resolveMenu(ev);
+            if (!menu || menu.classList.contains('show') || !snaps.has(menu)) {
+                return;
+            }
+            var savedStyle = snaps.get(menu);
+            if (savedStyle) {
+                menu.setAttribute('style', savedStyle);
+            }
+            menu.classList.add('vf-dd-closing');
+            timers.set(menu, setTimeout(function () {
+                menu.classList.remove('vf-dd-closing');
+                if (!menu.classList.contains('show')) {
+                    menu.removeAttribute('style');
+                }
+                timers.delete(menu);
+                snaps.delete(menu);
+            }, 170));
+        });
+    })();
 })();

@@ -71,11 +71,6 @@ $tplCount = count($allTemplates) > 0 ? count($allTemplates) : 6;
                         </li>
                         <?php endif; ?>
                         <li>
-                            <a class="dropdown-item" href="/account/brand">
-                                <i class="fa-solid fa-palette me-2"></i>Mi marca y colores
-                            </a>
-                        </li>
-                        <li>
                             <a class="dropdown-item" href="/account/password">
                                 <i class="fa-solid fa-key me-2"></i>Cambiar contraseña
                             </a>
@@ -92,11 +87,7 @@ $tplCount = count($allTemplates) > 0 ? count($allTemplates) : 6;
                     </ul>
                 </div>
             <?php else: ?>
-                <?php if ($regOpen): ?>
-                    <a href="/register" class="btn gf-btn-outline d-none d-sm-inline-flex">Crear cuenta</a>
-                <?php else: ?>
-                    <a href="#capacidades" class="btn gf-btn-outline d-none d-sm-inline-flex">Explorar</a>
-                <?php endif; ?>
+                <a href="#capacidades" class="btn gf-btn-outline d-none d-sm-inline-flex">Explorar</a>
                 <a href="/login" class="btn gf-btn-primary">Acceder</a>
             <?php endif; ?>
         </div>
@@ -132,18 +123,14 @@ $tplCount = count($allTemplates) > 0 ? count($allTemplates) : 6;
                             <a href="/login" class="btn gf-btn-primary gf-btn-lg">
                                 <i class="fa-solid fa-right-to-bracket"></i> Acceder
                             </a>
-                            <?php if ($regOpen): ?>
-                                <a href="/register" class="btn gf-btn-outline gf-btn-lg">Crear una cuenta</a>
-                            <?php else: ?>
-                                <a href="#capacidades" class="btn gf-btn-outline gf-btn-lg">Explorar plataforma</a>
-                            <?php endif; ?>
+                            <a href="#capacidades" class="btn gf-btn-outline gf-btn-lg">Explorar plataforma</a>
                         <?php endif; ?>
                     </div>
 
                     <div class="vf-hero-trust">
                         <span><i class="fa-solid fa-check"></i> Sin servicios externos obligatorios</span>
                         <span><i class="fa-solid fa-check"></i> Exportación CSV / JSON y QR</span>
-                        <span><i class="fa-solid fa-check"></i> Marca propia por cuenta</span>
+                        <span><i class="fa-solid fa-check"></i> Marca institucional unificada</span>
                     </div>
                 </div>
 
@@ -602,9 +589,6 @@ $tplCount = count($allTemplates) > 0 ? count($allTemplates) : 6;
                         <a href="/dashboard" class="btn gf-btn-primary gf-btn-lg">Ir a mis formularios</a>
                     <?php else: ?>
                         <a href="/login" class="btn gf-btn-primary gf-btn-lg">Acceder</a>
-                        <?php if ($regOpen): ?>
-                            <a href="/register" class="btn gf-btn-outline gf-btn-lg">Crear cuenta</a>
-                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </div>

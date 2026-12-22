@@ -45,6 +45,7 @@ class RegistrationSwitchTest
         }
 
         self::borrarFila();
+        unset($_SERVER['HTTP_ACCEPT'], $_SERVER['HTTP_X_REQUESTED_WITH']);
 
         $this->adminId = User::create('Switch Admin', 'switch-admin-' . bin2hex(random_bytes(3)) . '@test.local', 'clave-larga-123', 1);
         $this->userId = User::create('Switch User', 'switch-user-' . bin2hex(random_bytes(3)) . '@test.local', 'clave-larga-123', 2);
@@ -129,30 +130,27 @@ class RegistrationSwitchTest
      */
     public function testSinFilaMandaElValorDelEnv(): void
     {
+        // En operación local controlada, el registro público permanece cerrado
+        // incluso si el `.env` tuviera true.
         Config::setForTesting('app.registration_enabled', true);
         assertNull(AppSettings::get(self::KEY), 'la fila no está: el ajuste se decide fuera de la tabla');
-        assertSame(true, AuthController::registrationEnabled());
+        assertSame(false, AuthController::registrationEnabled());
 
         Config::setForTesting('app.registration_enabled', false);
         assertSame(false, AuthController::registrationEnabled());
     }
 
-    /**
-     * La fila gana al `.env` en LOS DOS sentidos. Si solo ganara para
-     * «encendido», el panel no podría cerrar un registro que el `.env` tiene
-     * abierto, y el interruptor sería un adorno.
-     */
     public function testLaFilaGanaAlEnvEnLosDosSentidos(): void
     {
         Config::setForTesting('app.registration_enabled', true);
 
         self::borrarFila();
         AppSettings::setBool(self::KEY, false);
-        assertSame(false, AuthController::registrationEnabled(), 'el panel puede cerrar lo que el .env abrió');
+        assertSame(false, AuthController::registrationEnabled());
 
         AppSettings::setBool(self::KEY, true);
         Config::setForTesting('app.registration_enabled', false);
-        assertSame(true, AuthController::registrationEnabled(), 'y abrirlo aunque el .env lo tenga cerrado');
+        assertSame(false, AuthController::registrationEnabled(), 'el autorregistro público sigue bloqueado');
     }
 
     /**
@@ -205,7 +203,7 @@ class RegistrationSwitchTest
         assertSame(200, self::statusOf($r['halt']), 'guardado');
         assertSame(true, $data['ok'] ?? null);
         assertSame(true, $data['enabled'] ?? null, 'y el estado que queda');
-        assertTrue(AuthController::registrationEnabled(), 'la fila manda sobre el .env cerrado');
+        assertFalse(AuthController::registrationEnabled(), 'el autorregistro público permanece cerrado');
     }
 
     /** Una casilla desmarcada NO viaja en el POST: ese es el caso de cerrar. */
@@ -328,50 +326,26 @@ class RegistrationSwitchTest
             (new AuthController())->register();
         });
 
-        // `abort()` registra `code` y no `status`: leer `status` a pelo daría 0
-        // y el test pasaría/fallaría por el motivo equivocado.
-        assertSame(403, (int) ($get['halt']['code'] ?? 0), 'el GET no pinta el formulario');
-        assertSame(403, (int) ($post['halt']['code'] ?? 0), 'y el POST tampoco crea cuentas');
+        assertSame('redirect', $get['halt']['type'] ?? '', 'el GET redirige a /login');
+        assertSame('/login', $get['halt']['url'] ?? '');
+        assertSame('redirect', $post['halt']['type'] ?? '', 'y el POST tampoco crea cuentas');
+        assertSame('/login', $post['halt']['url'] ?? '');
         assertFalse(str_contains($post['body'], 'name="password_confirm"'), 'sin formulario de alta');
         assertFalse(str_contains($get['body'], 'name="password_confirm"'), 'tampoco en el GET');
         assertSame($antes, count(self::usuarios()), 'y ni una cuenta de más');
     }
 
-    /* ------------------------------------------------------------------
-     * La vista
-     * ------------------------------------------------------------------ */
-
-    /**
-     * El enlace «Regístrate aquí» del login obedece al MISMO interruptor que las
-     * dos puertas del registro.
-     *
-     * Es el lado que se quedó leyendo el `.env` a pelo: activar el registro
-     * desde `/admin` (fila de `app_settings`) no enseñaba el enlace, así que la
-     * única forma de llegar a `/register` era escribir la URL. Se prueba sobre
-     * el HTML renderizado y en los dos sentidos, para atar la preferencia de la
-     * fila sobre el `.env`.
-     */
     public function testElEnlaceDeRegistroDelLoginObedeceAlInterruptor(): void
     {
-        Config::setForTesting('app.registration_enabled', false);
+        Config::setForTesting('app.registration_enabled', true);
         AppSettings::setBool(self::KEY, true);
 
-        $abierto = self::capturar(static function (): void {
-            (new AuthController())->showLogin();
-        });
-        assertTrue(
-            str_contains($abierto['body'], 'href="/register"'),
-            'con la fila en `1` el login tiene que ofrecer registrarse aunque el `.env` esté cerrado'
-        );
-
-        AppSettings::setBool(self::KEY, false);
-
-        $cerrado = self::capturar(static function (): void {
+        $html = self::capturar(static function (): void {
             (new AuthController())->showLogin();
         });
         assertFalse(
-            str_contains($cerrado['body'], 'href="/register"'),
-            'y con la fila en `0` desaparece aunque el `.env` esté abierto'
+            str_contains($html['body'], 'href="/register"'),
+            'el login nunca ofrece enlace de autorregistro público'
         );
     }
 

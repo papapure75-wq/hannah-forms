@@ -13,7 +13,6 @@ use App\Core\View;
 $descripciones = [
     'instance'         => 'URL pública, zona horaria e idioma por defecto.',
     'brand'            => 'Nombre, colores, logo y favicon de la instancia.',
-    'registration'     => 'Quién puede crear una cuenta desde /register.',
     'review'           => 'Si los formularios pasan por la bandeja antes de publicarse.',
     'session'          => 'Nombre, duración y atributos de la cookie de sesión.',
     'mail'             => 'Servidor SMTP para avisos, invitaciones y recuperación.',
@@ -35,10 +34,6 @@ $estados = [
             ? 'Personalizada'
             : 'Por defecto',
         'class' => 'bg-success-subtle text-success-emphasis',
-    ],
-    'registration' => [
-        'label' => ($registrationEnabled ?? false) ? 'Abierto' : 'Cerrado',
-        'class' => ($registrationEnabled ?? false) ? 'bg-success-subtle text-success-emphasis' : 'bg-secondary-subtle text-secondary-emphasis',
     ],
     'review' => [
         'label' => ($reviewRequired ?? false) ? 'Activa' : 'Sin revisión',

@@ -78,13 +78,6 @@ final class AdminNavigation
                 'permission' => 'admin.access',
                 'group'      => 'General',
             ],
-            'registration' => [
-                'path'       => '/admin/settings/registration',
-                'label'      => 'Registro público',
-                'icon'       => 'fa-globe',
-                'permission' => 'admin.access',
-                'group'      => 'Acceso',
-            ],
             'review' => [
                 'path'       => '/admin/settings/review',
                 'label'      => 'Revisión de formularios',
@@ -176,7 +169,7 @@ final class AdminNavigation
         return [
             ['title' => '', 'keys' => ['overview']],
             ['title' => 'General', 'keys' => ['instance', 'brand']],
-            ['title' => 'Acceso', 'keys' => ['registration', 'review', 'session']],
+            ['title' => 'Acceso', 'keys' => ['review', 'session']],
             ['title' => 'Comunicaciones', 'keys' => ['mail', 'webhook']],
             ['title' => 'Seguridad', 'keys' => ['network', 'turnstile', 'uploads']],
             ['title' => 'Límites', 'keys' => ['dashboard_limits']],

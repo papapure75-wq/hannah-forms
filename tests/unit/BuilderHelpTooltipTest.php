@@ -114,7 +114,6 @@ class BuilderHelpTooltipTest
         $ficha = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::VISTA_FICHA);
 
         $donde = [
-            'stFontNote'     => [$builder, 'en el modal'],
             'stAdvanceHint'  => [$builder, 'en el modal'],
             'stAccessHint'   => [$ficha, 'en la ficha'],
         ];
@@ -143,8 +142,7 @@ class BuilderHelpTooltipTest
         $jsBuilder = (string) file_get_contents(dirname(__DIR__, 2) . '/public/assets/js/builder.js');
         $jsFicha = (string) file_get_contents(dirname(__DIR__, 2) . '/' . self::JS_DASHBOARD);
 
-        assertTrue(str_contains($jsBuilder, "st('stFontNote')"), 'el builder escribe el aviso de la fuente');
-        assertTrue(str_contains($jsBuilder, "st('stAdvanceHint')"), 'y el del avance automático');
+        assertTrue(str_contains($jsBuilder, "st('stAdvanceHint')"), 'el builder escribe el aviso del avance automático');
         assertTrue(str_contains($jsFicha, "getElementById('stAccessHint')"), 'la ficha escribe el del modo de acceso');
     }
 
@@ -224,9 +222,10 @@ class BuilderHelpTooltipTest
             );
         }
 
-        // Y al revés: los de diseño no se han colado en la ficha.
-        // Los colores se heredan automáticamente de la marca de la cuenta (`Brand`).
-        foreach (['stFont', 'stQuizEnabled', 'stRandQuestions', 'stEmbedEnabled', 'stHoneypotEnabled'] as $campo) {
+        // Y al revés: los de comportamiento no se han colado en la ficha, y la
+        // sección Apariencia (stFont / marca por formulario) ya no existe en el modal.
+        assertFalse(str_contains($builder, 'id="stFont"'), 'el selector de fuente se retiró con Apariencia');
+        foreach (['stQuizEnabled', 'stRandQuestions', 'stEmbedEnabled', 'stHoneypotEnabled'] as $campo) {
             assertTrue(str_contains($builder, 'id="' . $campo . '"'), $campo . ' sigue en el constructor');
             assertFalse(str_contains($ficha, 'id="' . $campo . '"'), $campo . ' no está en la ficha');
         }

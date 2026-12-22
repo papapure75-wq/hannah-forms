@@ -2619,43 +2619,21 @@
 
         function populateSettingsModal() {
             const s = FORM_SETTINGS;
-            if (st('stFont')) st('stFont').value = (s.theme && s.theme.font) || '';
             if (st('stQuizEnabled')) st('stQuizEnabled').checked = !!(s.quiz && s.quiz.enabled);
             if (st('stRandQuestions')) st('stRandQuestions').checked = !!(s.randomize && s.randomize.questions);
             // F5 — la clave del bloque es `auto`, no `enabled`: no entra en el
             // patron de los toggles de una clave de arriba.
-            st('stAdvanceAuto').checked = !!(s.advance && s.advance.auto);
+            if (st('stAdvanceAuto')) st('stAdvanceAuto').checked = !!(s.advance && s.advance.auto);
             if (st('stEmbedEnabled')) st('stEmbedEnabled').checked = !!(s.embed && s.embed.enabled);
             if (st('stHoneypotEnabled')) st('stHoneypotEnabled').checked = !!(s.honeypot && s.honeypot.enabled);
             if (st('stAntiBotEnabled')) st('stAntiBotEnabled').checked = !!(s.anti_bot && s.anti_bot.enabled);
             updateAdvanceHint();
-            checkFontLive();
         }
 
-        // La fuente ya no es texto libre: el <select> solo ofrece las familias
-        // del catálogo (`FormSettings::fonts()`), que esta instalación sirve
-        // desde /assets/fonts/. El aviso sigue existiendo porque es ESTADO (lo
-        // comprueba BuilderHelpTooltipTest) y porque dice de dónde sale lo
-        // elegido; un valor libre ya no puede llegar a la pantalla.
-        function checkFontLive() {
-            const input = st('stFont');
-            const note = st('stFontNote');
-            if (!input || !note) return;
-            if (!input.value) {
-                note.textContent = 'Predeterminada: la tipografía del panel.';
-                note.className = 'form-text m-0 text-muted';
-                return;
-            }
-            note.textContent = '«' + input.value + '» se sirve desde esta instalación.';
-            note.className = 'form-text m-0 text-success';
-        }
-
-        /* Solo los bloques de DISEÑO. Los operativos (acceso, agenda, cupo,
-         * avisos, webhook, gracias, revisión e idioma) se editan en la ficha del
-         * formulario, con su propio POST.
-         *
-         * Los colores se heredan automáticamente de la marca de la cuenta
-         * (`Brand`), así que no se inyectan degradados ni colores manuales. */
+        /* Solo los bloques de COMPORTAMIENTO. Los operativos (acceso, agenda,
+         * cupo, avisos, webhook, gracias, revisión e idioma) se editan en la
+         * ficha del formulario, y la apariencia se hereda automáticamente de
+         * la marca global de la instancia (`Brand`). */
         function collectSettingsFromModal() {
             const g = (id) => st(id);
             FORM_SETTINGS = {
@@ -2665,7 +2643,7 @@
                     gradient_start: null,
                     gradient_end: null,
                     text: null,
-                    font: (g('stFont') ? g('stFont').value.trim() : '') || null,
+                    font: null,
                 },
                 quiz: { enabled: !!(g('stQuizEnabled') && g('stQuizEnabled').checked) },
                 randomize: { questions: !!(g('stRandQuestions') && g('stRandQuestions').checked) },
@@ -2695,8 +2673,6 @@
             hint.textContent = 'Salta al siguiente paso al completar sus preguntas obligatorias. '
                 + 'Solo en formularios con paginas.';
         }
-
-        if (st('stFont')) st('stFont').addEventListener('change', checkFontLive);
 
         if (st('btnFormSettings') && settingsModalHolder) {
             st('btnFormSettings').addEventListener('click', () => {

@@ -178,6 +178,7 @@ if ($metodo === 'POST') {
                     'DB_PASSWORD' => $datos['password'],
                     'DB_CHARSET' => $datos['charset'] ?? 'utf8mb4',
                     'APP_URL'   => $appUrl,
+                    'REGISTRATION_ENABLED' => 'false',
                 ]);
 
                 $claveActual = (string) Config::get('app.key', '');

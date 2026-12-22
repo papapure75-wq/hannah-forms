@@ -68,13 +68,9 @@ final class Brand
         'image/webp' => 'webp',
     ];
 
-    /** Usuario forzado temporalmente para renderizar la marca de un formulario público. */
-    private static ?int $contextUserId = null;
-
     /**
-     * Ejecuta `$fn` resolviendo la marca para el usuario `$userId` (p. ej. el
-     * propietario de un formulario público visitado sin sesión) y restaura el
-     * contexto previo al salir.
+     * Conservado por compatibilidad con llamadores existentes: la marca es
+     * global de la instancia (controlada exclusivamente por el administrador).
      *
      * @template T
      * @param callable(): T $fn
@@ -82,33 +78,15 @@ final class Brand
      */
     public static function withUser(?int $userId, callable $fn): mixed
     {
-        $prev = self::$contextUserId;
-        self::$contextUserId = ($userId !== null && $userId > 0) ? $userId : null;
-        try {
-            return $fn();
-        } finally {
-            self::$contextUserId = $prev;
-        }
-    }
-
-    private static function effectiveUserId(): ?int
-    {
-        $uid = self::$contextUserId ?? Auth::id();
-        return ($uid !== null && $uid > 0) ? $uid : null;
+        return $fn();
     }
 
     /**
-     * Clave efectiva en `app_settings`: cuando hay sesión activa (o contexto de
-     * propietario), cada cuenta guarda y lee su propia marca (`u{id}:instance_*`);
-     * sin sesión ni propietario se usa la clave base global.
+     * Clave efectiva en `app_settings`: siempre la clave global de la
+     * instancia (`instance_*`), sin aislamiento por cuenta de usuario.
      */
     public static function key(string $baseKey): string
     {
-        $uid = self::effectiveUserId();
-        if ($uid !== null) {
-            return 'u' . $uid . ':' . $baseKey;
-        }
-
         return $baseKey;
     }
 
@@ -482,17 +460,9 @@ final class Brand
             return null;
         }
 
-        // `size` cambia al reemplazar la imagen y `u` separa la caché por cuenta.
-        $params = [];
-        $uid = self::effectiveUserId();
-        if ($uid !== null) {
-            $params[] = 'u=' . $uid;
-        }
+        // `size` cambia al reemplazar la imagen y actúa como cache-busting.
         $v = (int) ($meta['size'] ?? 0);
-        if ($v > 0) {
-            $params[] = 'v=' . $v;
-        }
-        return $base . ($params !== [] ? '?' . implode('&', $params) : '');
+        return $v > 0 ? $base . '?v=' . $v : $base;
     }
 
     private static function dirAbsoluto(): string

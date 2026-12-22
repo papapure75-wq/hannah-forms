@@ -160,17 +160,24 @@ class AuthHardeningTest
         $src = (string) file_get_contents($this->path('config/config.php'));
         assertTrue(
             str_contains($src, "'REGISTRATION_ENABLED', false"),
-            'el default tiene que ser false: en una instalación self-hosted el alta la hace el admin, '
-                . 'y con true cualquiera que llegue a /register se crea su propia cuenta'
+            'el default tiene que ser false: en una instalación self-hosted el alta la hace el admin'
+        );
+
+        assertFalse(
+            \App\Controllers\AuthController::registrationEnabled(),
+            'el autorregistro público está desactivado permanentemente'
         );
 
         $controller = (string) file_get_contents($this->path('app/Controllers/AuthController.php'));
         foreach (['showRegister', 'register'] as $accion) {
             $cuerpo = $this->cuerpoDelMetodo($controller, $accion);
             assertTrue(
-                str_contains($cuerpo, 'registrationEnabled()'),
-                'el gate tiene que estar en ' . $accion . '(): comprobarlo solo en el GET deja el POST '
-                    . 'creando cuentas con la puerta cerrada'
+                str_contains($cuerpo, "Response::redirect('/login')"),
+                $accion . '() debe redirigir a /login con aviso de gestión por administrador'
+            );
+            assertFalse(
+                str_contains($cuerpo, 'User::create('),
+                $accion . '() no debe crear cuentas desde la puerta pública'
             );
         }
     }
@@ -178,15 +185,9 @@ class AuthHardeningTest
     public function testElLoginNoOfreceRegistroSiEstaApagado(): void
     {
         $login = (string) file_get_contents($this->path('views/auth/login.php'));
-        assertTrue(
-            str_contains($login, 'registrationEnabled()'),
-            'el enlace «Regístrate aquí» tiene que depender del interruptor RESUELTO: '
-                . 'leer `Config::get(\'app.registration_enabled\')` ignora la fila de `app_settings`, '
-                . 'así que activar el registro desde /admin dejaba el login sin enlace'
-        );
         assertFalse(
-            str_contains($login, "Config::get('app.registration_enabled'"),
-            'y no puede volver a leer el `.env` directo: la fila del panel gana'
+            str_contains($login, '/register'),
+            'el login no debe ofrecer enlace de autorregistro público'
         );
     }
 
@@ -233,13 +234,6 @@ class AuthHardeningTest
             str_contains($cuerpo, 'AuthController::validateNewUser('),
             'createUser() tiene que validar con AuthController::validateNewUser(): '
                 . 'una copia de las reglas divergiría en silencio.'
-        );
-
-        // Y al revés: el alta pública no puede quedarse con su copia inline.
-        $registro = $this->cuerpoDelMetodo($auth, 'register');
-        assertTrue(
-            str_contains($registro, 'self::validateNewUser('),
-            'register() tiene que pasar por el mismo método que el alta por panel.'
         );
 
         // La constante no puede volver a tener un número escrito a mano en el

@@ -274,8 +274,8 @@ class ControllerActionsTest
             $halt = $out['halt'];
 
             assertTrue(
-                is_array($halt) && ($halt['type'] ?? '') === 'abort' && (int) ($halt['code'] ?? 0) === 403,
-                $ruta['method'] . ' /register con el registro apagado debe cortar con 403, paró en '
+                is_array($halt) && ($halt['type'] ?? '') === 'redirect' && ($halt['url'] ?? '') === '/login',
+                $ruta['method'] . ' /register debe redirigir a /login con aviso, paró en '
                     . json_encode($halt, JSON_UNESCAPED_UNICODE)
             );
             assertFalse(

@@ -39,8 +39,9 @@ class AdminNavigationTest
     {
         $secciones = AdminNavigation::settingsSections();
 
-        assertArrayHasKey('registration', $secciones, 'las secciones de formulario están en la lista');
+        assertArrayHasKey('brand', $secciones, 'las secciones de formulario están en la lista');
         assertArrayHasKey('webhook', $secciones, 'también las de comunicaciones');
+        assertFalse(isset($secciones['registration']), 'registro público ya no aparece en ajustes');
         assertFalse(isset($secciones['overview']), 'el resumen es el destino del grupo, no una sección');
         assertFalse(isset($secciones['health']), 'la salud es una pantalla operativa, no un ajuste');
     }
@@ -59,9 +60,9 @@ class AdminNavigationTest
     {
         assertSame('overview', AdminNavigation::settingsActiveKey('/admin/settings'));
         assertSame('overview', AdminNavigation::settingsActiveKey('/admin/settings/'));
-        assertSame('registration', AdminNavigation::settingsActiveKey('/admin/settings/registration'));
+        assertSame('brand', AdminNavigation::settingsActiveKey('/admin/settings/brand'));
         assertSame('dashboard_limits', AdminNavigation::settingsActiveKey('/admin/settings/dashboard-limits'));
-        assertSame('registration', AdminNavigation::settingsActiveKey('/admin/settings/registration/extra'));
+        assertSame('review', AdminNavigation::settingsActiveKey('/admin/settings/review/extra'));
         assertSame('health', AdminNavigation::settingsActiveKey('/admin/health'));
         assertNull(AdminNavigation::settingsActiveKey('/admin'));
     }

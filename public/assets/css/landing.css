@@ -17,6 +17,12 @@
     --gf-shadow-md: 0 4px 16px rgba(60, 64, 67, .12), 0 1px 3px rgba(60, 64, 67, .08);
     --gf-shadow-lg: 0 12px 32px rgba(60, 64, 67, .14), 0 2px 6px rgba(60, 64, 67, .06);
 
+    --vf-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    --vf-ease-in: cubic-bezier(0.4, 0, 1, 1);
+    --vf-dur-enter: 200ms;
+    --vf-dur-exit: 140ms;
+    --vf-dur-modal: 240ms;
+
     background: #ffffff;
     color: var(--gf-ink);
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -2181,5 +2187,106 @@
 
     .vf-demo-analytics-grid {
         grid-template-columns: 1fr;
+    }
+}
+
+/* ============================================================
+   Animaciones unificadas en portada (menú perfil y FAQs)
+   ============================================================ */
+.vf-landing-body .dropdown-menu {
+    transform-origin: top right;
+    opacity: 0;
+    translate: 0 -8px;
+    scale: 0.975;
+    will-change: opacity, translate, scale;
+    transition:
+        opacity var(--vf-dur-enter) var(--vf-ease-out),
+        translate var(--vf-dur-enter) var(--vf-ease-out),
+        scale var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.vf-landing-body .dropdown-menu.show {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+@starting-style {
+    .vf-landing-body .dropdown-menu.show {
+        opacity: 0;
+        translate: 0 -8px;
+        scale: 0.975;
+    }
+}
+
+.vf-landing-body .dropdown-menu.vf-dd-closing {
+    display: block;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    translate: 0 -6px;
+    scale: 0.98;
+    transition:
+        opacity var(--vf-dur-exit) var(--vf-ease-in),
+        translate var(--vf-dur-exit) var(--vf-ease-in),
+        scale var(--vf-dur-exit) var(--vf-ease-in),
+        visibility 0s linear var(--vf-dur-exit);
+}
+
+.vf-landing-body .gf-profile-btn.dropdown-toggle::after {
+    transition: transform var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.vf-landing-body .gf-profile-btn.dropdown-toggle.show::after,
+.vf-landing-body .gf-profile-btn.dropdown-toggle[aria-expanded="true"]::after {
+    transform: rotate(180deg);
+}
+
+.vf-landing-body .gf-faq-chevron {
+    transition: transform var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.vf-landing-body .gf-faq-panel {
+    opacity: 1;
+    translate: 0 0;
+    transition:
+        opacity var(--vf-dur-enter) var(--vf-ease-out),
+        translate var(--vf-dur-enter) var(--vf-ease-out);
+}
+
+.vf-landing-body .gf-faq-panel.is-closing {
+    opacity: 0;
+    translate: 0 -4px;
+    transition:
+        opacity var(--vf-dur-exit) var(--vf-ease-in),
+        translate var(--vf-dur-exit) var(--vf-ease-in);
+}
+
+@starting-style {
+    .vf-landing-body .gf-faq-panel:not([hidden]) {
+        opacity: 0;
+        translate: 0 -4px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vf-landing-body {
+        --vf-dur-enter: 1ms;
+        --vf-dur-exit: 1ms;
+        --vf-dur-modal: 1ms;
+    }
+
+    .vf-landing-body .dropdown-menu,
+    .vf-landing-body .dropdown-menu.show,
+    .vf-landing-body .dropdown-menu.vf-dd-closing,
+    .vf-landing-body .gf-profile-btn.dropdown-toggle::after,
+    .vf-landing-body .gf-faq-chevron,
+    .vf-landing-body .gf-faq-panel,
+    .vf-landing-body .gf-faq-panel.is-closing {
+        transition-duration: 0.01ms !important;
+        translate: none !important;
+        scale: none !important;
     }
 }
