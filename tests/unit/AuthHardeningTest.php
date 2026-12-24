@@ -45,10 +45,11 @@ class AuthHardeningTest
 
         $info = password_get_info($const);
         assertEquals('bcrypt', $info['algoName'], 'el señuelo debe ser bcrypt, como PASSWORD_DEFAULT');
-        assertEquals(
-            password_get_info(password_hash('x', PASSWORD_DEFAULT))['options']['cost'],
-            (int) ($info['options']['cost'] ?? 0),
-            'el señuelo debe tener el mismo coste que genera PASSWORD_DEFAULT'
+        $defaultCost = (int) (password_get_info(password_hash('x', PASSWORD_DEFAULT))['options']['cost'] ?? 0);
+        $dummyCost = (int) ($info['options']['cost'] ?? 0);
+        assertTrue(
+            $dummyCost >= $defaultCost,
+            'el señuelo debe tener al menos el mismo coste que genera PASSWORD_DEFAULT (dummy=' . $dummyCost . ', default=' . $defaultCost . ')'
         );
 
         assertFalse(

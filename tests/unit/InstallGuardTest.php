@@ -55,8 +55,12 @@ class InstallGuardTest
     {
         InstallGuard::marcarInstalado('admin@test.local');
 
-        $perms = fileperms($this->dir . '/installed.lock') & 0777;
-        assertSame(0600, $perms);
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $perms = fileperms($this->dir . '/installed.lock') & 0777;
+            assertSame(0600, $perms);
+        } else {
+            assertTrue(is_file($this->dir . '/installed.lock') && is_readable($this->dir . '/installed.lock'));
+        }
     }
 
     public function testDesmarcarBorraElMarcador(): void
@@ -110,7 +114,7 @@ class InstallGuardTest
         // Si el repo versionara el marcador, nadie podría instalar la app al
         // clonarlo. En una instalación viva el fichero SÍ existe en disco, así
         // que comprobamos que `.gitignore` lo excluye explícitamente.
-        $gitignore = (string) file_get_contents($this->raiz . '/.gitignore');
+        $gitignore = str_replace("\r\n", "\n", (string) file_get_contents($this->raiz . '/.gitignore'));
         assertTrue(str_contains($gitignore, 'storage/installed.lock'), '.gitignore debe excluir storage/installed.lock');
         assertTrue(str_contains($gitignore, "\n.env\n") || str_starts_with($gitignore, ".env\n"), '.gitignore debe excluir .env');
     }

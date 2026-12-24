@@ -45,7 +45,16 @@ class DatabaseBackupTest
 
     public function testUnBinarioQueFallaNoDejaUnSqlParcial(): void
     {
-        DatabaseBackup::setBinaryForTesting('/bin/false');
+        if (PHP_OS_FAMILY === 'Windows') {
+            if (!is_dir($this->dir)) {
+                mkdir($this->dir, 0700, true);
+            }
+            $fake = $this->dir . '/fail-dump.bat';
+            file_put_contents($fake, "@echo fallo simulado 1>&2\r\n@exit /b 1\r\n");
+            DatabaseBackup::setBinaryForTesting($fake);
+        } else {
+            DatabaseBackup::setBinaryForTesting('/bin/false');
+        }
 
         try {
             (new DatabaseBackup($this->config(), $this->dir))->crear();
@@ -70,7 +79,11 @@ class DatabaseBackupTest
         assertTrue(is_file($resultado['ruta']), 'el archivo existe');
         assertTrue($resultado['tamano'] > 0, 'el archivo no está vacío');
         assertTrue(str_ends_with($resultado['fichero'], '.sql'), 'extensión .sql');
-        assertSame(0600, fileperms($resultado['ruta']) & 0777, 'el backup es 0600');
+        if (PHP_OS_FAMILY !== 'Windows') {
+            assertSame(0600, fileperms($resultado['ruta']) & 0777, 'el backup es 0600');
+        } else {
+            assertTrue(is_readable($resultado['ruta']), 'el backup es legible en Windows');
+        }
         assertTrue(
             str_contains((string) file_get_contents($resultado['ruta']), 'CREATE TABLE'),
             'el volcado contiene el esquema'

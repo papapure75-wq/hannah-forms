@@ -148,7 +148,11 @@ class UpdaterTest
 
         $path = $this->proceso;
         assertTrue(is_file($path));
-        assertSame(0600, fileperms($path) & 0777);
+        if (PHP_OS_FAMILY !== 'Windows') {
+            assertSame(0600, fileperms($path) & 0777);
+        } else {
+            assertTrue(is_readable($path));
+        }
     }
 
     public function testEnCursoDetectaOtroProcesoConElLockTomado(): void

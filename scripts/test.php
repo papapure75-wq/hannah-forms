@@ -37,6 +37,7 @@ require_once dirname(__DIR__) . '/config/autoload.php';
 // disponible` sin decir por qué). Aquí la carga es del runner, no de un test:
 // el resultado no depende de qué test se ejecute primero.
 \App\Core\Env::load(dirname(__DIR__) . '/.env');
+date_default_timezone_set('UTC');
 
 $args = $_SERVER['argv'] ?? [];
 parseArgs($args, $filter, $pathFilter);

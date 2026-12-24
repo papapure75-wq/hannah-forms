@@ -161,7 +161,7 @@ class RouterParamsTest
      */
     private function routes(): array
     {
-        $src = (string) file_get_contents(dirname(__DIR__, 2) . '/config/routes.php');
+        $src = str_replace("\r\n", "\n", (string) file_get_contents(dirname(__DIR__, 2) . '/config/routes.php'));
 
         // routes.php usa imports cortos (FormController::class), así que hay que
         // resolverlos con los `use` de arriba; si no, class_exists() falla y el

@@ -563,6 +563,7 @@ class RosterIdentifierTest
     /** El JS sin comentarios: un `str_contains` sobre el archivo pasa por el comentario. */
     private static function sinComentarios(string $js): string
     {
+        $js = str_replace("\r\n", "\n", $js);
         return (string) preg_replace('#/\*.*?\*/#s', '', $js);
     }
 

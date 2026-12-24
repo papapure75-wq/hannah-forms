@@ -45,7 +45,11 @@ class MaintenanceTest
         assertNotNull($activo);
         assertSame('Migrando', $activo['motivo']);
         assertTrue($activo['expira'] > time(), 'todavía no ha caducado');
-        assertSame(0600, fileperms($this->lock) & 0777);
+        if (PHP_OS_FAMILY !== 'Windows') {
+            assertSame(0600, fileperms($this->lock) & 0777);
+        } else {
+            assertTrue(is_file($this->lock) && is_readable($this->lock));
+        }
     }
 
     public function testDesactivarBorraElLock(): void

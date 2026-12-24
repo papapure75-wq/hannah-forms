@@ -109,8 +109,12 @@ class EnvWriterTest
     {
         (new EnvWriter($this->path))->set('APP_KEY', 'abc123')->save();
 
-        $perms = fileperms($this->path) & 0777;
-        assertSame(0600, $perms, 'el .env solo lo lee su dueño');
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $perms = fileperms($this->path) & 0777;
+            assertSame(0600, $perms, 'el .env solo lo lee su dueño');
+        } else {
+            assertTrue(is_file($this->path) && is_readable($this->path), 'el .env existe y es legible en Windows');
+        }
     }
 
     public function testNoDejaTemporalesTrasGuardar(): void

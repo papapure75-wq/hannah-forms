@@ -11,7 +11,38 @@ $relativeTs = static function (string $timestamp): string {
     }
     return View::relative($timestamp);
 };
+$onlyResults = !empty($onlyResults);
+$inTrash = (bool) ($inTrash ?? false);
+$trashCount = (int) ($stats['trashed'] ?? 0);
+$ownTrashCount = (int) ($ownTrashCount ?? 0);
+$isEmptyScope = (int) $stats['total'] === 0 && $trashCount === 0 && !$inTrash;
+$filtroQs = static function (array $cambios) use ($filtros): string {
+    $qs = array_filter([
+        'q'         => $filtros['q'] !== '' ? $filtros['q'] : null,
+        'estado'    => $filtros['estado'] !== '' ? $filtros['estado'] : null,
+        'orden'     => $filtros['orden'] !== 'updated' ? $filtros['orden'] : null,
+        'propiedad' => ($filtros['propiedad'] ?? '') !== '' ? $filtros['propiedad'] : null,
+        'carpeta'   => ($filtros['carpeta'] ?? '') !== '' ? $filtros['carpeta'] : null,
+        'etiqueta'  => ($filtros['etiqueta'] ?? '') !== '' ? $filtros['etiqueta'] : null,
+    ], static fn ($v): bool => $v !== null);
+    foreach ($cambios as $k => $v) {
+        if ($v === '' || $v === null) {
+            unset($qs[$k]);
+        } else {
+            $qs[$k] = $v;
+        }
+    }
+    return $qs === [] ? '' : '?' . http_build_query($qs);
+};
+$folders = is_array($folders ?? null) ? $folders : [];
+$tags = is_array($tags ?? null) ? $tags : [];
+$tagsByForm = is_array($tagsByForm ?? null) ? $tagsByForm : [];
+$sharesByForm = is_array($sharesByForm ?? null) ? $sharesByForm : [];
+$propiedadActual = (string) ($filtros['propiedad'] ?? '');
+$carpetaActual = (string) ($filtros['carpeta'] ?? '');
+$etiquetaActual = (string) ($filtros['etiqueta'] ?? '');
 ?>
+<?php if (!$onlyResults): ?>
 <div class="gf-dash-wrap">
     <!-- Banda superior editorial: Iniciar un formulario nuevo -->
     <section class="gf-dash-gallery mb-4" aria-label="Iniciar un formulario nuevo">
@@ -100,15 +131,11 @@ $relativeTs = static function (string $timestamp): string {
         <?php endforeach; ?>
     </div>
 
-    <?php
-    $inTrash = (bool) ($inTrash ?? false);
-    $trashCount = (int) ($stats['trashed'] ?? 0);
-    $ownTrashCount = (int) ($ownTrashCount ?? 0);
-    ?>
     <div class="d-flex flex-wrap align-items-center justify-content-between mb-3 gap-2">
-        <h3 class="h6 fw-semibold mb-0 gf-dash-section-title">
+        <h3 class="h6 fw-semibold mb-0 gf-dash-section-title" id="dashSectionTitle">
             <?= $inTrash ? 'Papelera de formularios' : 'Formularios recientes' ?>
         </h3>
+        <div id="dashEmptyTrashSlot">
         <?php if ($inTrash && $ownTrashCount > 0): ?>
             <form method="post" action="/forms/trash/empty" class="m-0" id="btnEmptyTrashForm"
                   data-vf-dash-live="empty-trash"
@@ -120,11 +147,13 @@ $relativeTs = static function (string $timestamp): string {
                 </button>
             </form>
         <?php endif; ?>
+        </div>
     </div>
 
     <?php // F3 — Aviso permanente de que hay algo en revisión. Va fuera de las
           // tarjetas de conteo a propósito: los 4 tiles llenan la fila y meter un
           // quinto solo cuando aplica deja una rejilla coja según el estado. ?>
+    <div id="dashBannersSlot">
     <?php if (!$inTrash && ($stats['in_review'] ?? 0) > 0): ?>
         <div class="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2 px-3 small app-share-hint" role="alert">
             <i class="fa-solid fa-hourglass-half"></i>
@@ -141,6 +170,7 @@ $relativeTs = static function (string $timestamp): string {
             <span>Los formularios en la papelera no son accesibles al público y conservan sus respuestas intactas hasta que los elimines definitivamente.</span>
         </div>
     <?php endif; ?>
+    </div>
 
     <?php // M2 — Los DOS vacíos se distinguen por las CUENTAS del alcance, no
           // por `empty($forms)`: un filtro que no casa con nada también deja la
@@ -161,32 +191,6 @@ $relativeTs = static function (string $timestamp): string {
         <?php // M2 — La barra de búsqueda/filtro/orden es un formulario GET de verdad:
           // los tres viajan en la URL (`?q=…&estado=…&orden=…`) y el servidor
           // pinta solo la página que toca. ?>
-    <?php $filtroQs = static function (array $cambios) use ($filtros): string {
-        $qs = array_filter([
-            'q'         => $filtros['q'] !== '' ? $filtros['q'] : null,
-            'estado'    => $filtros['estado'] !== '' ? $filtros['estado'] : null,
-            'orden'     => $filtros['orden'] !== 'updated' ? $filtros['orden'] : null,
-            'propiedad' => ($filtros['propiedad'] ?? '') !== '' ? $filtros['propiedad'] : null,
-            'carpeta'   => ($filtros['carpeta'] ?? '') !== '' ? $filtros['carpeta'] : null,
-            'etiqueta'  => ($filtros['etiqueta'] ?? '') !== '' ? $filtros['etiqueta'] : null,
-        ], static fn ($v): bool => $v !== null);
-        foreach ($cambios as $k => $v) {
-            if ($v === '' || $v === null) {
-                unset($qs[$k]);
-            } else {
-                $qs[$k] = $v;
-            }
-        }
-        return $qs === [] ? '' : '?' . http_build_query($qs);
-    };
-    $folders = is_array($folders ?? null) ? $folders : [];
-    $tags = is_array($tags ?? null) ? $tags : [];
-    $tagsByForm = is_array($tagsByForm ?? null) ? $tagsByForm : [];
-    $sharesByForm = is_array($sharesByForm ?? null) ? $sharesByForm : [];
-    $propiedadActual = (string) ($filtros['propiedad'] ?? '');
-    $carpetaActual = (string) ($filtros['carpeta'] ?? '');
-    $etiquetaActual = (string) ($filtros['etiqueta'] ?? '');
-    ?>
         <form method="get" action="/dashboard" class="gf-dash-toolbar d-flex flex-wrap align-items-center gap-2 mb-3" data-vf-dash-search>
             <input type="hidden" name="estado" value="<?= View::escape($filtros['estado']) ?>">
             <input type="hidden" name="orden" value="<?= View::escape($filtros['orden']) ?>">
@@ -210,16 +214,17 @@ $relativeTs = static function (string $timestamp): string {
                 ?>
                     <a class="btn btn-outline-secondary<?= $isActive ? ' active' : '' ?>"
                        href="/dashboard<?= $filtroQs(['estado' => $clave === 'all' ? '' : $clave, 'page' => null]) ?>"
+                       data-vf-dash-status="<?= $clave === 'all' ? '' : $clave ?>"
                        <?= $isActive ? 'aria-current="true"' : '' ?>><?= $texto ?></a>
                 <?php endforeach; ?>
                 <a class="btn btn-outline-secondary gf-dash-trash-tab<?= $inTrash ? ' active' : '' ?>"
                    href="/dashboard<?= $filtroQs(['estado' => 'trash', 'propiedad' => null, 'carpeta' => null, 'etiqueta' => null, 'page' => null]) ?>"
+                   data-vf-dash-status="trash"
                    <?= $inTrash ? 'aria-current="true"' : '' ?>>
                     <i class="fa-solid fa-trash-can me-1"></i>Papelera<span class="gf-trash-count-badge<?= $trashCount > 0 ? '' : ' d-none' ?>" id="dashTrashBadge"><?= $trashCount ?></span>
                 </a>
             </div>
-            <?php if (!$inTrash): ?>
-            <select id="dashSort" name="orden" class="form-select form-select-sm app-dash-sort" aria-label="Ordenar">
+            <select id="dashSort" name="orden" class="form-select form-select-sm app-dash-sort<?= $inTrash ? ' d-none' : '' ?>" aria-label="Ordenar">
                 <?php foreach ([
                     'updated'  => 'Más recientes',
                     'alpha'    => 'Alfabético',
@@ -229,12 +234,10 @@ $relativeTs = static function (string $timestamp): string {
                     <option value="<?= $clave ?>"<?= $filtros['orden'] === $clave ? ' selected' : '' ?>><?= $texto ?></option>
                 <?php endforeach; ?>
             </select>
-            <?php endif; ?>
             <noscript><button type="submit" class="btn btn-sm btn-outline-secondary">Aplicar</button></noscript>
         </form>
 
-        <?php if (!$inTrash): ?>
-        <div class="gf-org-toolbar d-flex flex-wrap align-items-center gap-2 mb-4">
+        <div class="gf-org-toolbar d-flex flex-wrap align-items-center gap-2 mb-4<?= $inTrash ? ' d-none' : '' ?>" id="dashOrgToolbar">
             <div class="btn-group btn-group-sm gf-prop-tabs" role="group" aria-label="Filtrar por propiedad">
                 <?php foreach ([
                     ''       => 'Todos',
@@ -245,6 +248,7 @@ $relativeTs = static function (string $timestamp): string {
                 ?>
                     <a class="btn btn-outline-secondary<?= $pActive ? ' active' : '' ?>"
                        href="/dashboard<?= $filtroQs(['propiedad' => $pKey === '' ? null : $pKey, 'page' => null]) ?>"
+                       data-vf-dash-prop="<?= $pKey ?>"
                        <?= $pActive ? 'aria-current="true"' : '' ?>><?= $pLabel ?></a>
                 <?php endforeach; ?>
             </div>
@@ -276,8 +280,13 @@ $relativeTs = static function (string $timestamp): string {
                 <?php endif; ?>
             </div>
         </div>
-        <?php endif; ?>
+    <?php endif; ?>
 
+    <?php if (!$isEmptyScope): ?>
+    <div id="dashResults" data-vf-dash-results>
+    <?php endif; ?>
+<?php endif; ?>
+<?php if ($onlyResults || !$isEmptyScope): ?>
         <?php if (empty($forms)): ?>
             <div id="dashNoResults">
                 <div class="card border-0 shadow-sm">
@@ -286,13 +295,13 @@ $relativeTs = static function (string $timestamp): string {
                             <div class="app-empty-icon mb-3"><i class="fa-solid fa-trash-can"></i></div>
                             <h4 class="h6 fw-bold">La papelera está vacía</h4>
                             <p class="text-muted small mb-3">Los formularios que elimines aparecerán aquí para que puedas restaurarlos o borrarlos de forma definitiva.</p>
-                            <a href="/dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-left me-1"></i>Volver a mis formularios</a>
+                            <a href="/dashboard" class="btn btn-sm btn-outline-secondary" data-vf-dash-reset><i class="fa-solid fa-arrow-left me-1"></i>Volver a mis formularios</a>
                         <?php else: ?>
                             <div class="app-empty-icon mb-3"><i class="fa-solid fa-magnifying-glass"></i></div>
                             <h4 class="h6 fw-bold">Sin resultados</h4>
                             <p class="text-muted small mb-3">Ningún formulario coincide con tu búsqueda o filtro.</p>
-                            <?php if ($filtros['q'] !== '' || $filtros['estado'] !== '' || $filtros['orden'] !== 'updated'): ?>
-                                <a href="/dashboard" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-rotate-left me-1"></i>Quitar el filtro</a>
+                            <?php if ($filtros['q'] !== '' || $filtros['estado'] !== '' || $filtros['orden'] !== 'updated' || $propiedadActual !== '' || $carpetaActual !== '' || $etiquetaActual !== ''): ?>
+                                <a href="/dashboard" class="btn btn-sm btn-outline-secondary" data-vf-dash-reset><i class="fa-solid fa-rotate-left me-1"></i>Quitar el filtro</a>
                             <?php endif; ?>
                         <?php endif; ?>
                     </div>
@@ -373,6 +382,10 @@ $relativeTs = static function (string $timestamp): string {
             'qs'      => $filtroQs([]),
         ]) ?>
         <?php endif; ?>
+<?php endif; ?>
+<?php if (!$onlyResults): ?>
+    <?php if (!$isEmptyScope): ?>
+    </div>
     <?php endif; ?>
 </div>
 
@@ -521,3 +534,4 @@ $relativeTs = static function (string $timestamp): string {
 <?= View::partial('dashboard/forms/_save_template_modal', ['returnTo' => '/dashboard']) ?>
 
 <script src="<?= View::asset('js/dashboard.js') ?>" defer></script>
+<?php endif; ?>

@@ -71,10 +71,8 @@ class DashboardController
         $tagsByForm = $inTrash ? [] : \App\Models\FormTag::forForms($pageFormIds);
         $sharesByForm = $inTrash ? [] : \App\Models\FormShare::effectiveLevelsForForms($pageFormIds, (int) $user['id']);
 
-        // F3 — Solo quien puede aprobar ve los botones de acción; el aviso
-        // de «hay N esperando» lo ve cualquiera con formularios en alcance,
-        // porque también tiene que saber por qué uno no aparece publicado.
-        View::render('dashboard/index', [
+        $canReview = Auth::can('forms.review');
+        $viewData = [
             'csrf'  => Csrf::token(),
             'user'  => $user,
             'forms' => $listado['items'],
@@ -87,7 +85,7 @@ class DashboardController
             'tagsByForm' => $tagsByForm,
             'sharesByForm' => $sharesByForm,
             'stats' => $stats,
-            'canReview' => Auth::can('forms.review'),
+            'canReview' => $canReview,
             // V5 — Serie de actividad para el sparkline de cada tarjeta (días
             // locales, consulta única para todos los forms de la página).
             'activity' => $inTrash ? ['forms' => [], 'max' => 0] : Submission::activityByForms($pageFormIds),
@@ -100,7 +98,60 @@ class DashboardController
             // La tarjeta «en blanco» es una entrada más: la vista la pinta con
             // el mismo nombre/descripción que el servidor usa al crear.
             'blank' => \App\Services\TemplateService::blank(),
-        ]);
+        ];
+
+        // Búsqueda y filtros en vivo por fetch (sin recargar la página ni perder
+        // el foco del buscador). Peticiones normales siguen sirviendo HTML completo.
+        if (Request::wantsJson()) {
+            $resultsHtml = View::partial('dashboard/index', $viewData + ['onlyResults' => true]);
+            $emptyTrashHtml = '';
+            if ($inTrash && $ownTrashCount > 0) {
+                $emptyTrashHtml = '<form method="post" action="/forms/trash/empty" class="m-0" id="btnEmptyTrashForm"'
+                    . ' data-vf-dash-live="empty-trash"'
+                    . ' data-confirm="¿Vaciar tu papelera? Se eliminarán definitivamente tus formularios en papelera junto con todas sus respuestas y archivos adjuntos. Esta acción no se puede deshacer."'
+                    . ' data-confirm-ok="Vaciar papelera">'
+                    . Csrf::field()
+                    . '<button type="submit" class="btn btn-sm gf-btn-danger-ghost">'
+                    . '<i class="fa-solid fa-trash-can me-1"></i>Vaciar papelera'
+                    . '</button></form>';
+            }
+
+            $bannersHtml = '';
+            if (!$inTrash && ($stats['in_review'] ?? 0) > 0) {
+                $nRev = (int) $stats['in_review'];
+                $bannersHtml = '<div class="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2 px-3 small app-share-hint" role="alert">'
+                    . '<i class="fa-solid fa-hourglass-half"></i>'
+                    . '<span>' . $nRev . ' formulario' . ($nRev === 1 ? '' : 's') . ' en revisión: no se sirve al público hasta que se apruebe.</span>'
+                    . ($canReview ? '<a href="/review" class="alert-link ms-auto">Ir a la bandeja de revisión <i class="fa-solid fa-arrow-right ms-1"></i></a>' : '')
+                    . '</div>';
+            } elseif ($inTrash) {
+                $bannersHtml = '<div class="gf-trash-banner d-flex flex-wrap align-items-center gap-2 mb-3 small" role="status">'
+                    . '<i class="fa-solid fa-trash-arrow-up"></i>'
+                    . '<span>Los formularios en la papelera no son accesibles al público y conservan sus respuestas intactas hasta que los elimines definitivamente.</span>'
+                    . '</div>';
+            }
+
+            Response::json([
+                'ok'               => true,
+                'html'             => $resultsHtml,
+                'empty_trash_html' => $emptyTrashHtml,
+                'banners_html'     => $bannersHtml,
+                'in_trash'         => $inTrash,
+                'own_trash_count'  => $ownTrashCount,
+                'filtros'          => $filtros,
+                'stats'            => $stats,
+                'total'            => (int) ($listado['total'] ?? 0),
+                'page'             => (int) ($listado['page'] ?? 1),
+                'pages'            => (int) ($listado['pages'] ?? 1),
+                'csrf_token'       => Csrf::token(),
+            ]);
+            return;
+        }
+
+        // F3 — Solo quien puede aprobar ve los botones de acción; el aviso
+        // de «hay N esperando» lo ve cualquiera con formularios en alcance,
+        // porque también tiene que saber por qué uno no aparece publicado.
+        View::render('dashboard/index', $viewData);
     }
 
     /**

@@ -27,17 +27,149 @@
     const searchForm = document.querySelector('[data-vf-dash-search]');
     const search = document.getElementById('dashSearch');
     const sort = document.getElementById('dashSort');
+    const resultsHost = document.getElementById('dashResults');
 
-    /* ---------- envío del GET ----------
-     * `requestSubmit()` y no `submit()`: relanza el evento submit, así que un
-     * enganche al formulario (o el diálogo de confirmación, si algún día lo
-     * hubiera) lo ve igual. En su `else` se cae al envío nativo, que también
-     * navega: un `Enter` del buscador nunca se queda sin hacer nada. */
+    /* ---------- envío del GET (interceptado por fetch en vivo) ----------
+     * `requestSubmit()` relanza el evento `submit` que interceptamos abajo con
+     * `e.preventDefault()` para actualizar `#dashResults` por AJAX sin recargar
+     * la página ni quitar el foco del buscador. Sin JS cae al GET nativo. */
     function send(form) {
         if (form.requestSubmit) {
             form.requestSubmit();
         } else {
             form.submit();
+        }
+    }
+
+    function readHidden(name) {
+        if (!searchForm) return '';
+        const inp = searchForm.querySelector('input[type="hidden"][name="' + name + '"]');
+        return inp ? inp.value : '';
+    }
+
+    function setHidden(name, value) {
+        if (!searchForm) return;
+        let inp = searchForm.querySelector('input[type="hidden"][name="' + name + '"]');
+        if (!inp) {
+            inp = document.createElement('input');
+            inp.type = 'hidden';
+            inp.name = name;
+            searchForm.appendChild(inp);
+        }
+        inp.value = value || '';
+    }
+
+    function buildDashboardUrl(state) {
+        const params = new URLSearchParams();
+        if (state.q && state.q.trim() !== '') params.set('q', state.q.trim());
+        if (state.estado) params.set('estado', state.estado);
+        if (state.orden && state.orden !== 'updated' && state.estado !== 'trash') params.set('orden', state.orden);
+        if (state.propiedad && state.estado !== 'trash') params.set('propiedad', state.propiedad);
+        if (state.carpeta && state.estado !== 'trash') params.set('carpeta', state.carpeta);
+        if (state.etiqueta && state.estado !== 'trash') params.set('etiqueta', state.etiqueta);
+        if (state.page && Number(state.page) > 1) params.set('page', String(state.page));
+        const qs = params.toString();
+        return qs === '' ? '/dashboard' : '/dashboard?' + qs;
+    }
+
+    function syncFilterControls(state) {
+        const inTrash = state.estado === 'trash';
+        setHidden('estado', state.estado);
+        setHidden('orden', state.orden || 'updated');
+        setHidden('propiedad', inTrash ? '' : state.propiedad);
+        setHidden('carpeta', inTrash ? '' : state.carpeta);
+        setHidden('etiqueta', inTrash ? '' : state.etiqueta);
+
+        if (sort) {
+            sort.value = state.orden || 'updated';
+            sort.classList.toggle('d-none', inTrash);
+        }
+
+        const orgBar = document.getElementById('dashOrgToolbar');
+        if (orgBar) {
+            orgBar.classList.toggle('d-none', inTrash);
+        }
+
+        const folderSel = document.getElementById('dashFolder');
+        if (folderSel) {
+            folderSel.value = inTrash ? '' : (state.carpeta || '');
+        }
+        const tagSel = document.getElementById('dashTag');
+        if (tagSel) {
+            tagSel.value = inTrash ? '' : (state.etiqueta || '');
+        }
+
+        if (search) {
+            search.placeholder = inTrash ? 'Buscar en la papelera…' : 'Buscar por título o descripción…';
+        }
+
+        const sectionTitle = document.getElementById('dashSectionTitle');
+        if (sectionTitle) {
+            sectionTitle.textContent = inTrash ? 'Papelera de formularios' : 'Formularios recientes';
+        }
+
+        document.querySelectorAll('#dashFilters a[data-vf-dash-status]').forEach((link) => {
+            const st = link.getAttribute('data-vf-dash-status') || '';
+            const active = st === (state.estado || '');
+            link.classList.toggle('active', active);
+            if (active) {
+                link.setAttribute('aria-current', 'true');
+            } else {
+                link.removeAttribute('aria-current');
+            }
+            const linkUrl = buildDashboardUrl({
+                q: state.q,
+                estado: st,
+                orden: state.orden,
+                propiedad: st === 'trash' ? '' : state.propiedad,
+                carpeta: st === 'trash' ? '' : state.carpeta,
+                etiqueta: st === 'trash' ? '' : state.etiqueta,
+                page: 1,
+            });
+            link.setAttribute('href', linkUrl);
+        });
+
+        document.querySelectorAll('.gf-prop-tabs a[data-vf-dash-prop]').forEach((link) => {
+            const prop = link.getAttribute('data-vf-dash-prop') || '';
+            const active = !inTrash && prop === (state.propiedad || '');
+            link.classList.toggle('active', active);
+            if (active) {
+                link.setAttribute('aria-current', 'true');
+            } else {
+                link.removeAttribute('aria-current');
+            }
+            const linkUrl = buildDashboardUrl({
+                q: state.q,
+                estado: state.estado,
+                orden: state.orden,
+                propiedad: prop,
+                carpeta: state.carpeta,
+                etiqueta: state.etiqueta,
+                page: 1,
+            });
+            link.setAttribute('href', linkUrl);
+        });
+    }
+
+    function updateStatsFromPayload(stats) {
+        if (!stats || typeof stats !== 'object') return;
+        ['total', 'published', 'draft', 'submissions'].forEach((key) => {
+            if (stats[key] === undefined) return;
+            let text = String(stats[key]);
+            try {
+                text = Number(stats[key] || 0).toLocaleString('en-US');
+            } catch (e) { /* fallback */ }
+            document.querySelectorAll('[data-vf-stat="' + key + '"]').forEach((el) => {
+                el.textContent = text;
+            });
+        });
+        if (stats.trashed !== undefined) {
+            const badge = document.getElementById('dashTrashBadge');
+            if (badge) {
+                const count = Number(stats.trashed || 0);
+                badge.textContent = String(count);
+                badge.classList.toggle('d-none', count <= 0);
+            }
         }
     }
 
@@ -93,34 +225,231 @@
         document.body.removeChild(ta);
     }
 
-    /* ---------- init ---------- */
+    /* ---------- init (búsqueda y filtros AJAX en vivo, cero recargas) ---------- */
     function attach() {
+        let timer = null;
+        let lastQuery = search ? search.value : '';
+        let activeAbort = null;
+        let requestSeq = 0;
+
+        const state = {
+            q: search ? search.value : '',
+            estado: readHidden('estado'),
+            orden: (sort && !sort.classList.contains('d-none') ? sort.value : readHidden('orden')) || 'updated',
+            propiedad: readHidden('propiedad'),
+            carpeta: readHidden('carpeta'),
+            etiqueta: readHidden('etiqueta'),
+            page: Number(new URLSearchParams(window.location.search).get('page') || '1') || 1,
+        };
+
+        function fetchLive(opts) {
+            opts = opts || {};
+            if (!resultsHost || typeof window.fetch !== 'function') {
+                return false;
+            }
+
+            if (activeAbort) {
+                activeAbort.abort();
+                activeAbort = null;
+            }
+            if (typeof window.vfCloseOpenDropdowns === 'function') {
+                window.vfCloseOpenDropdowns();
+            }
+
+            const url = buildDashboardUrl(state);
+            syncFilterControls(state);
+
+            if (window.history && typeof window.history.replaceState === 'function' && !opts.skipHistory) {
+                window.history.replaceState(null, '', url);
+            }
+
+            const seq = ++requestSeq;
+            const controller = typeof window.AbortController === 'function' ? new AbortController() : null;
+            activeAbort = controller;
+            resultsHost.classList.add('is-loading');
+
+            fetch(url, {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json',
+                },
+                signal: controller ? controller.signal : undefined,
+            })
+                .then((res) => {
+                    const ct = (res.headers && res.headers.get) ? (res.headers.get('content-type') || '') : '';
+                    if (!res.ok || ct.indexOf('application/json') === -1) {
+                        throw new Error('HTTP ' + res.status);
+                    }
+                    return res.json();
+                })
+                .then((data) => {
+                    if (seq !== requestSeq || !data || data.ok !== true) {
+                        return;
+                    }
+                    if (typeof data.html === 'string') {
+                        resultsHost.innerHTML = data.html;
+                    }
+                    const emptySlot = document.getElementById('dashEmptyTrashSlot');
+                    if (emptySlot && typeof data.empty_trash_html === 'string') {
+                        emptySlot.innerHTML = data.empty_trash_html;
+                    }
+                    const bannersSlot = document.getElementById('dashBannersSlot');
+                    if (bannersSlot && typeof data.banners_html === 'string') {
+                        bannersSlot.innerHTML = data.banners_html;
+                    }
+                    if (data.stats) {
+                        updateStatsFromPayload(data.stats);
+                    }
+                    if (data.csrf_token && typeof window.vfSyncCsrf === 'function') {
+                        window.vfSyncCsrf(data.csrf_token);
+                    }
+                })
+                .catch((err) => {
+                    if (err && err.name === 'AbortError') {
+                        return;
+                    }
+                    toast('No se pudieron actualizar los resultados.', 'danger');
+                })
+                .finally(() => {
+                    if (seq === requestSeq) {
+                        resultsHost.classList.remove('is-loading');
+                        activeAbort = null;
+                    }
+                });
+
+            return true;
+        }
+
+        if (searchForm) {
+            searchForm.addEventListener('submit', (e) => {
+                if (!resultsHost || typeof window.fetch !== 'function') {
+                    return;
+                }
+                e.preventDefault();
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+                state.q = search ? search.value : '';
+                lastQuery = state.q;
+                state.estado = readHidden('estado');
+                state.orden = (sort ? sort.value : readHidden('orden')) || 'updated';
+                state.propiedad = readHidden('propiedad');
+                state.carpeta = readHidden('carpeta');
+                state.etiqueta = readHidden('etiqueta');
+                state.page = 1;
+                fetchLive();
+            });
+        }
+
         if (search && searchForm) {
-            let timer = null;
-            let last = search.value;
             search.addEventListener('input', () => {
                 if (timer) {
                     clearTimeout(timer);
                 }
                 timer = setTimeout(() => {
-                    // Escribir lo mismo que ya estaba no recarga nada: con el
-                    // buscador de antes solo reordenaba las tarjetas, y aquí
-                    // sería tirar la página entera por un espacio de más. El
-                    // servidor ya recorta el `q` (Form::whereListado), así que
-                    // comparar sin espacios es lo que hace que «norte » y
-                    // «norte» sean la misma búsqueda.
-                    if (search.value.trim() === last.trim()) {
+                    if (search.value.trim() === lastQuery.trim()) {
                         return;
                     }
-                    last = search.value;
+                    lastQuery = search.value;
+                    state.q = search.value;
+                    state.page = 1;
                     send(searchForm);
-                }, 400);
+                }, 280);
             });
         }
 
         if (sort && searchForm) {
-            sort.addEventListener('change', () => send(searchForm));
+            sort.addEventListener('change', () => {
+                state.orden = sort.value || 'updated';
+                setHidden('orden', state.orden);
+                state.page = 1;
+                send(searchForm);
+            });
         }
+
+        // Tabs de estado (Todos, Publicados, Borradores, En revisión, Aprobados, Cerrados, Papelera)
+        document.addEventListener('click', (e) => {
+            if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+                return;
+            }
+
+            const statusLink = e.target.closest('#dashFilters a[data-vf-dash-status]');
+            if (statusLink && resultsHost) {
+                e.preventDefault();
+                if (timer) { clearTimeout(timer); timer = null; }
+                const nextStatus = statusLink.getAttribute('data-vf-dash-status') || '';
+                state.q = search ? search.value : state.q;
+                lastQuery = state.q;
+                state.estado = nextStatus;
+                if (nextStatus === 'trash') {
+                    state.propiedad = '';
+                    state.carpeta = '';
+                    state.etiqueta = '';
+                }
+                state.page = 1;
+                fetchLive();
+                return;
+            }
+
+            const propLink = e.target.closest('.gf-prop-tabs a[data-vf-dash-prop]');
+            if (propLink && resultsHost) {
+                e.preventDefault();
+                if (timer) { clearTimeout(timer); timer = null; }
+                state.q = search ? search.value : state.q;
+                lastQuery = state.q;
+                state.propiedad = propLink.getAttribute('data-vf-dash-prop') || '';
+                state.page = 1;
+                fetchLive();
+                return;
+            }
+
+            const pageLink = e.target.closest('#dashResults .app-pager a[data-vf-page]');
+            if (pageLink && resultsHost) {
+                e.preventDefault();
+                const targetPage = Number(pageLink.getAttribute('data-vf-page') || '1') || 1;
+                state.page = targetPage;
+                fetchLive();
+                return;
+            }
+
+            const resetLink = e.target.closest('#dashResults a[data-vf-dash-reset]');
+            if (resetLink && resultsHost) {
+                e.preventDefault();
+                if (timer) { clearTimeout(timer); timer = null; }
+                state.q = '';
+                lastQuery = '';
+                state.estado = '';
+                state.orden = 'updated';
+                state.propiedad = '';
+                state.carpeta = '';
+                state.etiqueta = '';
+                state.page = 1;
+                if (search) {
+                    search.value = '';
+                }
+                fetchLive();
+            }
+        });
+
+        window.addEventListener('popstate', () => {
+            if (!resultsHost) return;
+            const qs = new URLSearchParams(window.location.search);
+            state.q = qs.get('q') || '';
+            lastQuery = state.q;
+            state.estado = qs.get('estado') || '';
+            state.orden = qs.get('orden') || 'updated';
+            state.propiedad = qs.get('propiedad') || '';
+            state.carpeta = qs.get('carpeta') || '';
+            state.etiqueta = qs.get('etiqueta') || '';
+            state.page = Number(qs.get('page') || '1') || 1;
+            if (search) {
+                search.value = state.q;
+            }
+            fetchLive({ skipHistory: true });
+        });
 
         document.addEventListener('keydown', (e) => {
             const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName) || e.target.isContentEditable;
@@ -1014,6 +1343,7 @@
 
         var backLink = document.createElement('a');
         backLink.href = '/dashboard';
+        backLink.setAttribute('data-vf-dash-reset', '');
         backLink.className = 'btn btn-sm btn-outline-secondary';
         backLink.textContent = isTrash ? 'Volver a mis formularios' : 'Ver todos los formularios';
 
@@ -1071,9 +1401,14 @@
                 return;
             }
 
-            // 1. Dashboard: mover a papelera
+            // 1. Dashboard: mover a papelera (compatible con menú portaleado en body)
             if (dashMode === 'trash') {
-                var card = form.closest('[data-vf-form-card]');
+                if (typeof window.vfCloseOpenDropdowns === 'function') {
+                    window.vfCloseOpenDropdowns();
+                }
+                var formIdAttr = form.getAttribute('data-vf-form-id') || '';
+                var card = form.closest('[data-vf-form-card]')
+                    || (formIdAttr ? document.querySelector('[data-vf-form-card="' + formIdAttr + '"]') : null);
                 var grid = document.querySelector('[data-vf-forms-grid="active"]');
                 removeCardAnimated(card, grid, false);
                 updateDashboardStats(data.stats);
@@ -1114,6 +1449,9 @@
 
             // 4. Dashboard: duplicar formulario
             if (dashMode === 'duplicate') {
+                if (typeof window.vfCloseOpenDropdowns === 'function') {
+                    window.vfCloseOpenDropdowns();
+                }
                 updateDashboardStats(data.stats);
                 var activeGrid = document.querySelector('[data-vf-forms-grid="active"]');
                 if (activeGrid && data.card_html) {

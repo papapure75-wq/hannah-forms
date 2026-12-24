@@ -1062,9 +1062,26 @@ body {
 }
 
 .gf-dash-toolbar .app-dash-search {
-    min-width: 190px;
-    max-width: 230px;
-    flex: 1 1 190px;
+    min-width: 260px;
+    max-width: 340px;
+    flex: 1 1 260px;
+}
+
+@media (max-width: 575.98px) {
+    .gf-dash-toolbar .app-dash-search {
+        min-width: 0;
+        max-width: 100%;
+        flex: 1 1 100%;
+    }
+}
+
+#dashResults {
+    transition: opacity 140ms ease;
+}
+
+#dashResults.is-loading {
+    opacity: .55;
+    pointer-events: none;
 }
 
 .gf-dash-toolbar .app-dash-filters .btn {
@@ -1266,11 +1283,6 @@ body {
     position: relative;
     z-index: 40;
     overflow: visible !important;
-}
-
-.app-form-card:has(.dropdown-menu.show, .dropdown-menu.vf-dd-closing, .is-open),
-.app-form-card.is-menu-open {
-    transform: none !important;
 }
 
 .app-form-card:hover .card-title {
@@ -3648,6 +3660,25 @@ body:has(.builder-layout) {
         translate: 0 8px;
         scale: 0.975;
     }
+}
+
+.dropdown-menu.vf-dd-portal {
+    position: fixed !important;
+    margin: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: none !important;
+    z-index: 1045 !important;
+}
+
+.dropdown-menu.vf-dd-measuring {
+    display: block !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transition: none !important;
+    translate: 0 0 !important;
+    scale: 1 !important;
 }
 
 .dropdown-menu.vf-dd-closing {

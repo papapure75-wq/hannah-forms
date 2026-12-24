@@ -33,7 +33,7 @@ final class DatabaseBackup
             'password' => (string) ($db['password'] ?? ''),
             'charset'  => (string) ($db['charset'] ?? 'utf8mb4'),
         ];
-        $this->dir = rtrim($dir, '/');
+        $this->dir = rtrim($dir, '/\\');
     }
 
     /**
@@ -46,15 +46,27 @@ final class DatabaseBackup
             return self::$binaryOverride === '' ? null : self::$binaryOverride;
         }
 
+        $esWindows = PHP_OS_FAMILY === 'Windows';
+        $nombres = $esWindows
+            ? ['mysqldump.exe', 'mariadb-dump.exe', 'mysqldump', 'mariadb-dump']
+            : ['mysqldump', 'mariadb-dump'];
+
         $candidatos = [];
-        foreach (['mysqldump', 'mariadb-dump'] as $nombre) {
+        foreach ($nombres as $nombre) {
             foreach (explode(PATH_SEPARATOR, (string) (getenv('PATH') ?: '')) as $dir) {
+                $dir = rtrim($dir, '/\\');
                 if ($dir !== '') {
-                    $candidatos[] = $dir . '/' . $nombre;
+                    $candidatos[] = $dir . DIRECTORY_SEPARATOR . $nombre;
                 }
             }
-            $candidatos[] = '/usr/bin/' . $nombre;
-            $candidatos[] = '/usr/local/bin/' . $nombre;
+            if ($esWindows) {
+                $phpParent = dirname(dirname(PHP_BINARY));
+                $candidatos[] = $phpParent . DIRECTORY_SEPARATOR . 'mysql' . DIRECTORY_SEPARATOR . 'bin' . DIRECTORY_SEPARATOR . $nombre;
+                $candidatos[] = 'C:\\xampp\\mysql\\bin\\' . $nombre;
+            } else {
+                $candidatos[] = '/usr/bin/' . $nombre;
+                $candidatos[] = '/usr/local/bin/' . $nombre;
+            }
         }
 
         foreach ($candidatos as $ruta) {
@@ -138,9 +150,10 @@ final class DatabaseBackup
                 $this->db['name'],
             ];
 
+            $nullDevice = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
             $descriptores = [
-                0 => ['file', '/dev/null', 'r'],
-                1 => ['file', '/dev/null', 'w'],
+                0 => ['file', $nullDevice, 'r'],
+                1 => ['file', $nullDevice, 'w'],
                 2 => ['file', $errorFile, 'w'],
             ];
 

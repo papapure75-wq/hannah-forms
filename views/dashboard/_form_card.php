@@ -45,7 +45,7 @@ $cardTags = array_slice(($tagsByForm ?? [])[$fid] ?? [], 0, 3);
                         <i class="fa-solid fa-file-lines me-1"></i><?= $subCount ?>
                     </span>
                     <div class="dropdown app-dash-dd">
-                        <button class="btn btn-sm btn-light app-dd-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Más acciones">
+                        <button class="btn btn-sm btn-light app-dd-btn" type="button" data-bs-toggle="dropdown" data-bs-display="static" aria-expanded="false" aria-label="Más acciones">
                             <i class="fa-solid fa-ellipsis-vertical"></i>
                         </button>
                         <ul class="dropdown-menu dropdown-menu-end shadow border-0 app-dash-menu">
@@ -124,6 +124,7 @@ $cardTags = array_slice(($tagsByForm ?? [])[$fid] ?? [], 0, 3);
                             <li>
                                 <form method="post" action="/forms/<?= $fid ?>/delete" class="m-0"
                                       data-vf-dash-live="trash"
+                                      data-vf-form-id="<?= $fid ?>"
                                       data-confirm="¿Mover este formulario a la papelera? Dejará de estar disponible al público, pero podrás restaurarlo junto con sus respuestas."
                                       data-confirm-ok="Mover a papelera">
                                     <?= \App\Core\Csrf::field() ?>
